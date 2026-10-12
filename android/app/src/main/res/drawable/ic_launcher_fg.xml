@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 시안 A안: 기울어진 종이 + 형광펜 + 필기 두 줄. 원본 100x100 좌표를 108 캔버스의 안전 영역(66)에 맞춤 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="9" android:translateY="7" android:scaleX="0.9" android:scaleY="0.9">
+        <group android:rotation="-8" android:pivotX="50" android:pivotY="52">
+            <path android:fillColor="#FFFFFF"
+                android:pathData="M31,19H69A4,4 0 0,1 73,23V77A4,4 0 0,1 69,81H31A4,4 0 0,1 27,77V23A4,4 0 0,1 31,19Z" />
+            <path android:fillColor="#FFD600" android:fillAlpha="0.9" android:pathData="M33,45H67V53H33Z" />
+            <path android:strokeColor="#1C1C1E" android:strokeWidth="2.6" android:strokeLineCap="round"
+                android:pathData="M34,33c5,-6 9,3 14,-1s8,-5 13,0" />
+            <path android:strokeColor="#1C1C1E" android:strokeWidth="2.2" android:strokeLineCap="round"
+                android:pathData="M34,65c7,-3 14,2 23,-1" />
+        </group>
+    </group>
+</vector>

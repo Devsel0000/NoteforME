@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 시스템 다크 모드를 따라가는 창 배경(시작 화면 깜빡임 방지), 제목 막대 없음 -->
+    <style name="NoteTheme" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <!-- 다크 모드는 앱이 직접 처리. 제조사(ZUI 등)의 강제 반전 끔 → 흰 종이와 잉크 색 유지 -->
+        <item name="android:forceDarkAllowed">false</item>
+    </style>
+</resources>

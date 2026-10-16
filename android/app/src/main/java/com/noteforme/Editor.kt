@@ -20,6 +20,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -45,8 +48,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -89,6 +90,9 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.pointerInteropFilter
 import androidx.compose.ui.layout.onSizeChanged
@@ -127,6 +131,8 @@ import kotlin.math.sin
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -170,7 +176,7 @@ class PdfDoc(file: File) {
 class Change(val undo: () -> Unit, val redo: () -> Unit)
 
 /** 올가미 선택: 한 페이지 안의 획과 글상자 */
-class Sel(val page: Page, val inks: List<Ink>, val texts: List<TextBox>, val box: RectF)
+class Sel(val page: Page, val inks: List<Ink>, val texts: List<TextBox>, val images: List<PageImage>, val box: RectF)
 
 class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     var zoom by mutableFloatStateOf(1f) // 화면 px / 페이지 단위(pt)
@@ -192,10 +198,39 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     var onPageDown: () -> Unit = {} // 페이지 영역을 누르면: 펜 설정, 페이지 창 닫기
 
     private val gap = 16f
-    val contentW by derivedStateOf { pages.maxOf { it.w } }
-    val tops by derivedStateOf { pages.runningFold(gap) { acc, p -> acc + p.h + gap } } // 마지막 = 전체 높이
-    fun left(p: Page) = (contentW - p.w) / 2
+    var spread by mutableStateOf(false) // 두 쪽 보기: 두 장씩 나란히
+    var eraserAt by mutableStateOf<Offset?>(null) // 지우개 커서 (화면 좌표)
+    var eraserR by mutableFloatStateOf(12f) // 지우개 반지름 (화면 px)
+    var eraserPartial by mutableStateOf(false) // true: 닿은 부분만 / false: 획 통째로
+    var readOnly by mutableStateOf(false) // 읽기 모드: 필기/편집 막고 보기만
+    var startPage = 0 // 처음 보여줄 페이지 (마지막에 본 곳)
+    // (페이지별 x, 페이지별 y + 마지막에 전체 높이, 전체 너비). 한 줄에 spread면 2장
+    private val lay by derivedStateOf {
+        val step = if (spread) 2 else 1
+        val xs = ArrayList<Float>(); val ys = ArrayList<Float>(); val rw = ArrayList<Float>()
+        var y = gap; var w = 0f
+        for (i in pages.indices step step) {
+            val row = pages.subList(i, minOf(i + step, pages.size))
+            val width = row.sumOf { it.w.toDouble() }.toFloat() + gap * (row.size - 1)
+            var x = 0f
+            for (p in row) { xs += x; ys += y; rw += width; x += p.w + gap }
+            w = max(w, width); y += row.maxOf { it.h } + gap
+        }
+        Triple(xs.mapIndexed { i, x -> x + (w - rw[i]) / 2 }, ys + y, w)
+    }
+    val contentW get() = lay.third
+    val tops get() = lay.second // 마지막 = 전체 높이
+    fun left(p: Page) = lay.first[pages.indexOf(p)]
     fun top(p: Page) = tops[pages.indexOf(p)]
+
+    fun showSpread(on: Boolean) {
+        val c = current
+        spread = on
+        fitZoom = viewW * 0.96f / contentW
+        zoom = fitZoom
+        offX = 0f
+        goTo(c)
+    }
 
     /** 화면 가운데에 걸친 페이지 */
     val current by derivedStateOf {
@@ -205,6 +240,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
 
     fun changed() {
         version++
+        growPages()
         if (viewW > 0) clamp()
     }
 
@@ -215,6 +251,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         if (first) zoom = fitZoom
         clamp()
         reveal()
+        if (first) goTo(startPage)
     }
 
     private fun clamp() {
@@ -254,9 +291,9 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     private fun hit(x: Float, y: Float): Triple<Page, Float, Float>? {
         val cy = (y - offY) / zoom
         val cx = (x - offX) / zoom
-        val i = pages.indices.firstOrNull { cy >= tops[it] && cy < tops[it] + pages[it].h } ?: return null
-        val px = cx - left(pages[i])
-        return if (px in 0f..pages[i].w) Triple(pages[i], px, cy - tops[i]) else null
+        val xs = lay.first
+        val i = pages.indices.firstOrNull { cy >= tops[it] && cy < tops[it] + pages[it].h && cx - xs[it] in 0f..pages[it].w } ?: return null
+        return Triple(pages[i], cx - xs[i], cy - tops[i])
     }
 
     fun pageToScreen(p: Page) = Matrix().apply {
@@ -273,7 +310,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     // --- 페이지 ---
     fun insertPage(at: Int, bg: String) {
         val ref = pages.getOrNull(at - 1) ?: pages[0]
-        val p = Page(ref.w, ref.h, -1, bg)
+        val p = Page(ref.w, if (ref.grow) 842f else ref.h, -1, bg)
         pages.add(at, p)
         record(Change({ pages.remove(p) }, { pages.add(at.coerceAtMost(pages.size), p) }))
     }
@@ -296,6 +333,37 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         record(Change(back, swap))
     }
 
+    fun addImage(file: String, iw: Int, ih: Int) {
+        val p = pages.getOrNull(current) ?: return
+        var w = p.w * 0.6f
+        var h = w * ih / iw
+        if (h > p.h * 0.7f) { h = p.h * 0.7f; w = h * iw / ih }
+        val im = PageImage(file, (p.w - w) / 2, (p.h - h) / 2, w, h)
+        p.images += im
+        record(Change({ p.images.remove(im) }, { p.images += im }))
+        tool = Tool.Lasso // 바로 옮기고 키울 수 있게 선택 상태로
+        sel = Sel(p, emptyList(), emptyList(), listOf(im), RectF(im.x, im.y, im.x + w, im.y + h))
+    }
+
+    /** 무한 스크롤 페이지: 내용이 아래쪽 300pt 안으로 들어오면 900pt 늘림. ponytail: 늘리기만 함(지우거나 되돌려도 안 줄어듦) */
+    private fun growPages() {
+        for (p in pages) if (p.grow) {
+            var y = 0f
+            for (k in p.inks) k.stroke.shape.computeBoundingBox()?.let { y = max(y, it.yMax) }
+            for (t in p.texts) y = max(y, t.y + t.size * 3)
+            for (im in p.images) y = max(y, im.y + im.h)
+            if (y + 300 > p.h) p.h = y + 900
+        }
+    }
+
+    fun setGrow(p: Page, on: Boolean) {
+        if (p.grow == on) return
+        p.grow = on
+        record(Change({ p.grow = !on }, { p.grow = on }))
+    }
+
+    fun toggleMark(p: Page) { p.mark = !p.mark; changed() }
+
     fun setBg(targets: List<Page>, bg: String) {
         val old = targets.map { it.bg }
         targets.forEach { it.bg = bg }
@@ -315,7 +383,8 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
                 for ((id, s) in strokes) {
                     val (page, pen) = strokeInfo.remove(id) ?: continue
-                    val ink = Ink(s, pen.family, pen.under)
+                    val raw = Ink(s, pen.family, pen.under)
+                    val ink = if (snapIds.remove(id)) raw.snapped() ?: raw else raw // 멈춘 채로 뗀 획은 반듯하게
                     page.inks += ink
                     record(Change({ page.inks.remove(ink) }, { page.inks += ink }))
                 }
@@ -326,7 +395,11 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
 
     private var penId = -1 // 지금 필기 중인 포인터. 이 동안 다른 터치(손바닥)는 무시
     private var strokeId: InProgressStrokeId? = null
-    private var erased: MutableList<Pair<Page, Ink>>? = null
+    private var erased: MutableList<Triple<Page, Ink, List<Ink>>>? = null // (페이지, 지워진 획, 대신 남은 조각들)
+    private var holdX = 0f // 펜이 거의 안 움직인 채 머문 자리와 시작 시각 → 떼면 도형 보정
+    private var holdY = 0f
+    private var holdAt = 0L
+    private val snapIds = HashSet<InProgressStrokeId>()
     private var gesture: Triple<Float, Float, Float>? = null // 손가락 중심 x, y, 벌어진 정도
     private var gStart: Triple<Float, Float, Float>? = null
     private var mode = 0 // 두 손가락: 0 아직 모름, 1 이동, 2 확대. 손가락 수가 바뀔 때까지 고정 → 떨림 없음
@@ -347,20 +420,20 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                     blockFingers = false
-                    tap = if (tool == Tool.Text) ev.x to ev.y else null
+                    tap = if (tool == Tool.Text && !readOnly) ev.x to ev.y else null
                 } else tap = null
                 if (penId != -1) return true
                 val t = ev.getToolType(i)
                 val finger = t == MotionEvent.TOOL_TYPE_FINGER
-                val stylus = !finger || fingerDraw
+                val stylus = !readOnly && (!finger || fingerDraw) // 읽기 모드: 펜도 손가락처럼 이동/확대만
                 val x = ev.getX(i)
                 val y = ev.getY(i)
                 when {
                     // 선택 영역은 손가락으로도 옮길 수 있음
-                    tool == Tool.Lasso && ev.actionMasked == MotionEvent.ACTION_DOWN && grabSel(x, y) -> {
+                    !readOnly && tool == Tool.Lasso && ev.actionMasked == MotionEvent.ACTION_DOWN && grabSel(x, y) -> {
                         penId = ev.getPointerId(i); blockFingers = true; gesture = null
                     }
-                    t == MotionEvent.TOOL_TYPE_ERASER || (stylus && tool == Tool.Eraser) -> {
+                    !readOnly && (t == MotionEvent.TOOL_TYPE_ERASER || (stylus && tool == Tool.Eraser)) -> {
                         penId = ev.getPointerId(i); erased = mutableListOf(); blockFingers = true; gesture = null
                         eraseAt(x, y)
                     }
@@ -376,6 +449,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                         val pen = pens[(tool as Tool.P).i]
                         val toPage = Matrix().also { pageToScreen(page).invert(it) }
                         strokeId = inkView.startStroke(ev, penId, pen.brush(), toPage, Matrix()).also { strokeInfo[it] = page to pen }
+                        holdX = x; holdY = y; holdAt = ev.eventTime
                     }
                     !blockFingers -> resetGesture(ev, -1)
                 }
@@ -385,6 +459,9 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                 if (penId != -1) {
                     val pi = ev.findPointerIndex(penId)
                     if (pi < 0) return true
+                    if (strokeId != null && hypot(ev.getX(pi) - holdX, ev.getY(pi) - holdY) > 10f) {
+                        holdX = ev.getX(pi); holdY = ev.getY(pi); holdAt = ev.eventTime
+                    }
                     strokeId?.let { inkView.addToStroke(ev, penId, it, predictor.predict()) }
                     if (erased != null) {
                         for (h in 0 until ev.historySize) eraseAt(ev.getHistoricalX(pi, h), ev.getHistoricalY(pi, h))
@@ -415,7 +492,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             }
             MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
                 if (ev.getPointerId(i) == penId) {
-                    strokeId?.let { inkView.finishStroke(ev, penId, it) }
+                    strokeId?.let { if (ev.eventTime - holdAt >= 450) snapIds += it; inkView.finishStroke(ev, penId, it) }
                     finishErase()
                     if (grab != 0) commitSel() else finishLasso()
                     penId = -1; strokeId = null
@@ -434,7 +511,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     }
 
     private fun fingers(ev: MotionEvent, skip: Int): Triple<Float, Float, Float>? {
-        val idx = (0 until ev.pointerCount).filter { it != skip && ev.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER }
+        val idx = (0 until ev.pointerCount).filter { it != skip && (readOnly || ev.getToolType(it) == MotionEvent.TOOL_TYPE_FINGER) }
         if (idx.isEmpty()) return null
         val cx = idx.map { ev.getX(it) }.average().toFloat()
         val cy = idx.map { ev.getY(it) }.average().toFloat()
@@ -444,19 +521,26 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
 
     private fun eraseAt(x: Float, y: Float) {
         val (p, px, py) = hit(x, y) ?: return
-        val r = 12f / zoom
+        val r = eraserR / zoom
         val box = ImmutableBox.fromCenterAndDimensions(ImmutableVec(px, py), 2 * r, 2 * r)
-        val gone = p.inks.filter { it.stroke.shape.computeCoverageIsGreaterThan(box, 0f) }
-        if (gone.isEmpty()) return
-        p.inks.removeAll(gone)
-        gone.forEach { erased!! += p to it }
-        changed()
+        var any = false
+        for (k in p.inks.filter { it.stroke.shape.computeCoverageIsGreaterThan(box, 0f) }) {
+            val pieces = if (eraserPartial) k.cut(px, py, r) ?: continue else emptyList()
+            p.inks.remove(k)
+            p.inks += pieces
+            erased!! += Triple(p, k, pieces)
+            any = true
+        }
+        if (any) changed()
     }
 
     private fun finishErase() {
         val e = erased ?: return
         erased = null
-        if (e.isNotEmpty()) record(Change({ e.forEach { (p, k) -> p.inks += k } }, { e.forEach { (p, k) -> p.inks.remove(k) } }))
+        if (e.isNotEmpty()) record(Change(
+            { e.asReversed().forEach { (p, k, add) -> p.inks.removeAll(add); p.inks += k } },
+            { e.forEach { (p, k, add) -> p.inks.remove(k); p.inks += add } },
+        ))
     }
 
     // --- 글상자 ---
@@ -506,6 +590,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     private var grabAt = Offset.Zero
     private var selK = 1f
     private var textStart = emptyList<FloatArray>()
+    private var imageStart = emptyList<FloatArray>()
 
     fun clearSel() { sel = null; selM = null; grab = 0 }
 
@@ -525,6 +610,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         if (grab == 0) return false
         grabAt = Offset(x, y)
         textStart = sel!!.texts.map { floatArrayOf(it.x, it.y, it.w, it.size) }
+        imageStart = sel!!.images.map { floatArrayOf(it.x, it.y, it.w, it.h) }
         return true
     }
 
@@ -548,6 +634,11 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             pt[0] = o[0]; pt[1] = o[1]; m.mapPoints(pt)
             t.x = pt[0]; t.y = pt[1]; t.w = o[2] * selK; t.size = o[3] * selK
         }
+        s.images.forEachIndexed { i, im ->
+            val o = imageStart[i]
+            pt[0] = o[0]; pt[1] = o[1]; m.mapPoints(pt)
+            im.x = pt[0]; im.y = pt[1]; im.w = o[2] * selK; im.h = o[3] * selK
+        }
     }
 
     private fun commitSel() {
@@ -564,8 +655,11 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         val tBefore = textStart
         val tAfter = s.texts.map { floatArrayOf(it.x, it.y, it.w, it.size) }
         val setT = { v: List<FloatArray> -> s.texts.forEachIndexed { i, t -> t.x = v[i][0]; t.y = v[i][1]; t.w = v[i][2]; t.size = v[i][3] } }
-        record(Change({ swap(new, old); setT(tBefore) }, { swap(old, new); setT(tAfter) }))
-        sel = Sel(p, new, s.texts, RectF(s.box).also { m.mapRect(it) })
+        val iBefore = imageStart
+        val iAfter = s.images.map { floatArrayOf(it.x, it.y, it.w, it.h) }
+        val setI = { v: List<FloatArray> -> s.images.forEachIndexed { i, im -> im.x = v[i][0]; im.y = v[i][1]; im.w = v[i][2]; im.h = v[i][3] } }
+        record(Change({ swap(new, old); setT(tBefore); setI(iBefore) }, { swap(old, new); setT(tAfter); setI(iAfter) }))
+        sel = Sel(p, new, s.texts, s.images, RectF(s.box).also { m.mapRect(it) })
         selM = null
     }
 
@@ -574,8 +668,16 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         lassoPage = null
         val pts = lasso.toList()
         lasso.clear()
-        if (p == null || pts.size < 3) return
+        if (p == null || pts.isEmpty()) return
         val inv = Matrix().also { pageToScreen(p).invert(it) }
+        if (pts.size < 3) { // 올가미가 아니라 탭: 눌린 이미지를 선택
+            val q = floatArrayOf(pts[0].x, pts[0].y)
+            inv.mapPoints(q)
+            p.images.lastOrNull { q[0] in it.x..it.x + it.w && q[1] in it.y..it.y + it.h }?.let {
+                sel = Sel(p, emptyList(), emptyList(), listOf(it), RectF(it.x, it.y, it.x + it.w, it.y + it.h))
+            }
+            return
+        }
         val poly = FloatArray(pts.size * 2).also { a -> pts.forEachIndexed { i, o -> a[2 * i] = o.x; a[2 * i + 1] = o.y } }
         inv.mapPoints(poly)
         val si = StrokeInput()
@@ -587,18 +689,20 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             hits * 2 >= n
         }
         val texts = p.texts.filter { insidePolygon(it.x + it.w / 2, it.y + it.size, poly) }
-        if (inks.isEmpty() && texts.isEmpty()) return
+        val images = p.images.filter { insidePolygon(it.x + it.w / 2, it.y + it.h / 2, poly) }
+        if (inks.isEmpty() && texts.isEmpty() && images.isEmpty()) return
         val box = RectF()
         for (ink in inks) ink.stroke.shape.computeBoundingBox()?.let { box.union(it.xMin, it.yMin, it.xMax, it.yMax) }
         for (t in texts) box.union(t.x, t.y, t.x + t.w, t.y + t.size * 2)
-        sel = Sel(p, inks, texts, box)
+        for (im in images) box.union(im.x, im.y, im.x + im.w, im.y + im.h)
+        sel = Sel(p, inks, texts, images, box)
     }
 
     fun deleteSel() {
         val s = sel ?: return
         val p = s.page
-        p.inks.removeAll(s.inks); p.texts.removeAll(s.texts)
-        record(Change({ p.inks += s.inks; p.texts += s.texts }, { p.inks.removeAll(s.inks); p.texts.removeAll(s.texts) }))
+        p.inks.removeAll(s.inks); p.texts.removeAll(s.texts); p.images.removeAll(s.images)
+        record(Change({ p.inks += s.inks; p.texts += s.texts; p.images += s.images }, { p.inks.removeAll(s.inks); p.texts.removeAll(s.texts); p.images.removeAll(s.images) }))
         clearSel()
     }
 
@@ -609,6 +713,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     private val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     private val selPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 3f; pathEffect = DashPathEffect(floatArrayOf(14f, 10f), 0f) }
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
+    private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = 0xCC555555.toInt() }
 
     fun draw(c: android.graphics.Canvas, tiles: List<Tile>, bases: Map<Page, Bitmap>) {
         val dst = RectF()
@@ -620,7 +725,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             val top = tops[i] * zoom + offY
             val bottom = top + p.h * zoom
             if (bottom < 0 || top > viewH) return@forEachIndexed
-            val l = left(p) * zoom + offX
+            val l = lay.first[i] * zoom + offX
             dst.set(l, top, l + p.w * zoom, bottom)
             c.drawRect(dst, pagePaint)
             bases[p]?.let { c.drawBitmap(it, null, dst, bmpPaint) } // 저해상도 전체 페이지: 선명한 조각이 오기 전까지 빈칸 대신
@@ -636,19 +741,29 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                 drawPaper(c, p)
                 c.restore()
             }
+            if (p.images.isNotEmpty()) {
+                c.save()
+                c.translate(l, top); c.scale(zoom, zoom)
+                drawImages(c, p)
+                c.restore()
+            }
         }
         // 2) 필기는 모든 종이 위에 → 페이지 경계를 넘어간 획이 다음 페이지에 가려지지 않음
         pages.forEachIndexed { i, p ->
             val top = tops[i] * zoom + offY
             if (top + p.h * zoom < -viewH || top > 2 * viewH) return@forEachIndexed // 넘친 획까지 고려해 한 화면 여유
             m.setScale(zoom, zoom)
-            m.postTranslate(left(p) * zoom + offX, top)
+            m.postTranslate(lay.first[i] * zoom + offX, top)
             // 렌더러는 변환을 캔버스에 적용하지 않음(정밀도 계산용) → 직접 concat
             c.save()
             c.concat(m)
             val hidden = if (moving && s.page === p) s.inks.toSet() else emptySet()
-            for (k in p.inks) if (k.under && k !in hidden) renderer.draw(c, k.stroke, m) // 형광펜은 글씨 아래
-            for (k in p.inks) if (!k.under && k !in hidden) renderer.draw(c, k.stroke, m)
+            // 화면 밖 획은 그리지 않음 (획이 많아도 끌 때 부드럽게)
+            val vl = -offX / zoom - lay.first[i]; val vt = -offY / zoom - tops[i]
+            val vr = vl + viewW / zoom; val vb = vt + viewH / zoom
+            fun vis(k: Ink) = k.stroke.shape.computeBoundingBox()?.let { it.xMax >= vl && it.xMin <= vr && it.yMax >= vt && it.yMin <= vb } ?: true
+            for (k in p.inks) if (k.under && k !in hidden && vis(k)) renderer.draw(c, k.stroke, m) // 형광펜은 글씨 아래
+            for (k in p.inks) if (!k.under && k !in hidden && vis(k)) renderer.draw(c, k.stroke, m)
             if (hidden.isNotEmpty()) {
                 c.concat(selM)
                 val mm = Matrix(m).apply { preConcat(selM) }
@@ -667,6 +782,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             c.drawRect(r, selPaint)
             c.drawCircle(r.right, r.bottom, 14f, handlePaint)
         }
+        eraserAt?.let { c.drawCircle(it.x, it.y, eraserR, eraserPaint) }
     }
 
     /** 화면에 보이는 페이지 앞뒤 2쪽 */
@@ -687,7 +803,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         return pages.indices.mapNotNull { i ->
             val p = pages[i]
             if (p.pdfPage < 0) return@mapNotNull null
-            val l = left(p)
+            val l = lay.first[i]
             val r = RectF(max(x0, l) - l, max(y0, tops[i]) - tops[i], minOf(x1, l + p.w) - l, minOf(y1, tops[i] + p.h) - tops[i])
             if (r.width() > 0 && r.height() > 0) p to r else null
         }
@@ -713,6 +829,16 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
     val activity = ctx as MainActivity
     val scope = rememberCoroutineScope()
     val prefs = remember { activity.getPreferences(Context.MODE_PRIVATE) }
+    remember { // 노트마다 마지막에 본 쪽, 두 쪽 보기, 읽기 모드를 기억. 지우개 설정은 공통
+        ed.startPage = prefs.getInt("page_${meta0.id}", 0)
+        ed.spread = prefs.getBoolean("spread_${meta0.id}", false)
+        ed.readOnly = prefs.getBoolean("read_${meta0.id}", false)
+        ed.eraserR = prefs.getFloat("eraserR", 12f)
+        ed.eraserPartial = prefs.getBoolean("eraserPartial", false)
+    }
+    LaunchedEffect(ed.eraserR, ed.eraserPartial) { prefs.edit().putFloat("eraserR", ed.eraserR).putBoolean("eraserPartial", ed.eraserPartial).apply() }
+    fun savePage() = prefs.edit().putInt("page_${meta0.id}", ed.current)
+        .putBoolean("spread_${meta0.id}", ed.spread).putBoolean("read_${meta0.id}", ed.readOnly).apply()
     // 휴대폰은 엄지 닿는 아래쪽, 태블릿은 위쪽이 기본
     var barPos by remember { mutableStateOf(Offset(prefs.getFloat("barX", 0.5f), prefs.getFloat("barY", if (compact) 1f else 0f))) }
     var barSize by remember { mutableStateOf(IntSize.Zero) }
@@ -743,9 +869,10 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
         saved(v)
     }
     DisposableEffect(Unit) {
-        activity.onStopSave = ::saveNow // 백그라운드로 갈 때 바로 저장
+        activity.onStopSave = { saveNow(); savePage() } // 백그라운드로 갈 때 바로 저장
         onDispose { // 뒤로 가기(버튼이든 제스처든)로 닫힐 때
             activity.onStopSave = null
+            savePage()
             pdf?.close()
             if (ed.version > 0) {
                 saveNow()
@@ -759,7 +886,9 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
         }
     }
     // 페이지 목록이 바뀌면(추가/삭제/순서) 보이는 페이지도 바뀜
-    if (pdf != null) LaunchedEffect(ed.zoom, ed.offX, ed.offY, ed.viewH, ed.pages.toList()) {
+    // 값을 composition에서 읽으면 끌 때마다 화면 전체가 다시 구성됨 → snapshotFlow로 composition 밖에서 지켜봄
+    if (pdf != null) LaunchedEffect(Unit) {
+        snapshotFlow { listOf(ed.zoom, ed.offX, ed.offY, ed.viewH, ed.pages.toList()) }.collectLatest {
         delay(120) // 움직임이 멈추면 그 배율로 다시 렌더링
         val z = ed.zoom
         tiles = ed.visiblePdfRegions().map { (p, r) -> Tile(p, r, pdf.render(p.pdfPage, r, z)) }
@@ -767,6 +896,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
         val near = ed.nearPages()
         bases.keys.retainAll(near.toSet())
         for (p in near) if (p.pdfPage >= 0 && p !in bases) bases[p] = pdf.render(p.pdfPage, RectF(0f, 0f, p.w, p.h), 1200f / p.w)
+        }
     }
 
     val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
@@ -783,12 +913,39 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
         }
     }
 
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch {
+            try {
+                val (file, w, h) = store.importImage(ctx.contentResolver, uri)
+                ed.addImage(file, w, h)
+            } catch (e: Exception) {
+                Toast.makeText(ctx, "이미지를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(pal.editorBg)) {
         TopBar(ed, meta, compact, onBack = onBack, rename = { renaming = true },
-            pages = { pagePanel = !pagePanel }, export = { exportLauncher.launch("${meta.title}.pdf") })
+            pages = { pagePanel = !pagePanel }, export = { exportLauncher.launch("${meta.title}.pdf") }, image = { imagePicker.launch("image/*") })
 
         // clipToBounds: 캔버스는 기본적으로 자기 영역 밖에도 그림 → 페이지가 위쪽 메뉴 막대를 덮던 문제
-        Box(Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { ed.setView(it.width.toFloat(), it.height.toFloat()) }) {
+        Box(
+            Modifier.weight(1f).fillMaxWidth().clipToBounds().onSizeChanged { ed.setView(it.width.toFloat(), it.height.toFloat()) }
+                .pointerInput(Unit) { // 지우개 커서: 펜을 대고 있거나 띄워 둔(hover) 동안만 보임. 이벤트는 소비하지 않음
+                    awaitPointerEventScope {
+                        while (true) {
+                            val e = awaitPointerEvent(PointerEventPass.Initial)
+                            val c = e.changes.first()
+                            val erasing = !ed.readOnly && (c.type == PointerType.Eraser || (ed.tool == Tool.Eraser && (c.type == PointerType.Stylus || ed.fingerDraw)))
+                            ed.eraserAt = when (e.type) {
+                                PointerEventType.Press, PointerEventType.Move, PointerEventType.Enter -> if (erasing) c.position else null
+                                else -> null
+                            }
+                        }
+                    }
+                },
+        ) {
             Canvas(Modifier.fillMaxSize()) { ed.draw(drawContext.canvas.nativeCanvas, tiles, bases) }
             AndroidView(
                 factory = { c -> InProgressStrokesView(c).also(ed::attach) },
@@ -797,7 +954,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             ed.pages.forEach { p -> for (t in p.texts) key(t) { TextBoxView(ed, p, t) } }
 
             ed.selScreenRect()?.let { r ->
-                if (ed.selM == null) Row(
+                if (ed.selM == null && !ed.readOnly) Row(
                     Modifier.offset { IntOffset(r.left.roundToInt(), (r.bottom + 20).roundToInt()) }
                         .shadow(6.dp, RoundedCornerShape(12.dp)).background(pal.surface, RoundedCornerShape(12.dp)).padding(4.dp),
                 ) {
@@ -813,7 +970,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
                 ((ed.viewH - barSize.height) * fy).coerceIn(0f, max(0f, ed.viewH - barSize.height)).roundToInt(),
             )
             val barAt = place(barPos.x, barPos.y)
-            ToolPalette(
+            if (!ed.readOnly) ToolPalette(
                 ed,
                 Modifier.offset { barAt }.onSizeChanged { barSize = it }
                     .widthIn(max = with(LocalDensity.current) { max(0f, ed.viewW - 2 * margin).toDp() }),
@@ -826,12 +983,14 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             ) { penSettings = !penSettings }
 
             val sel = ed.tool
-            if (penSettings && sel is Tool.P && sel.i < ed.pens.size) {
+            if (penSettings && !ed.readOnly && ((sel is Tool.P && sel.i < ed.pens.size) || sel == Tool.Eraser)) {
                 // 막대가 위쪽 절반이면 아래로, 아래쪽 절반이면 위로 펼침
                 val below = barAt.y + barSize.height / 2 < ed.viewH / 2
                 val x = (barAt.x + barSize.width / 2 - panelSize.width / 2).coerceIn(0, max(0, ed.viewW.toInt() - panelSize.width))
                 val y = if (below) barAt.y + barSize.height + margin.toInt() else barAt.y - margin.toInt() - panelSize.height
-                PenSettings(ed, sel.i, Modifier.offset { IntOffset(x, max(0, y)) }.onSizeChanged { panelSize = it }) { penSettings = false; store.saveIndex() }
+                val mod = Modifier.offset { IntOffset(x, max(0, y)) }.onSizeChanged { panelSize = it }
+                if (sel is Tool.P) PenSettings(ed, sel.i, mod) { penSettings = false; store.saveIndex() }
+                else EraserSettings(ed, mod) { penSettings = false }
             }
 
             if (pagePanel) PagePanel(ed, pdf, Modifier.align(Alignment.CenterEnd)) { pagePanel = false }
@@ -844,7 +1003,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
 }
 
 @Composable
-private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: () -> Unit, rename: () -> Unit, pages: () -> Unit, export: () -> Unit) {
+private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: () -> Unit, rename: () -> Unit, pages: () -> Unit, export: () -> Unit, image: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().background(pal.bar).padding(horizontal = 4.dp, vertical = 4.dp),
@@ -855,22 +1014,34 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
             Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("${ed.current + 1} / ${ed.pages.size}쪽 · 자동 저장", fontSize = 12.sp, color = pal.muted)
         }
-        IconButton(onClick = ed::undo, enabled = ed.canUndo) { LineIcon(Ico.UNDO, if (ed.canUndo) pal.text else pal.line, size = 22.dp) }
-        IconButton(onClick = ed::redo, enabled = ed.canRedo) { LineIcon(Ico.REDO, if (ed.canRedo) pal.text else pal.line, size = 22.dp) }
-        if (!compact) {
+        ed.pages.getOrNull(ed.current)?.let { cp ->
+            IconButton(onClick = { ed.toggleMark(cp) }) { LineIcon(Ico.BOOKMARK, if (cp.mark) pal.accent else pal.muted, size = 22.dp, weight = if (cp.mark) 2.8f else 1.8f) }
+        }
+        val read = { ed.readOnly = !ed.readOnly; ed.clearSel() }
+        if (!ed.readOnly) {
+            IconButton(onClick = ed::undo, enabled = ed.canUndo) { LineIcon(Ico.UNDO, if (ed.canUndo) pal.text else pal.line, size = 22.dp) }
+            IconButton(onClick = ed::redo, enabled = ed.canRedo) { LineIcon(Ico.REDO, if (ed.canRedo) pal.text else pal.line, size = 22.dp) }
+        }
+        if (ed.readOnly) {
+            BarButton(Ico.PAGES, "두 쪽 보기", on = ed.spread) { ed.showSpread(!ed.spread) }
+            BarButton(Ico.EDIT, "편집", onClick = read)
+        } else if (!compact) {
             Text("${(ed.zoom / ed.fitZoom * 100).roundToInt()}%", fontSize = 14.sp, color = pal.muted, modifier = Modifier.padding(horizontal = 8.dp))
+            BarButton(Ico.PAGES, "두 쪽", on = ed.spread) { ed.showSpread(!ed.spread) }
             BarButton(Ico.PAGES, "페이지", onClick = pages)
+            BarButton(Ico.IMAGE, "이미지", onClick = image)
+            BarButton(Ico.EDIT, "읽기", onClick = read)
             BarButton(Ico.EXPORT, "PDF 내보내기", onClick = export)
             BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw) { ed.fingerDraw = !ed.fingerDraw }
         } else Box {
             IconButton(onClick = { more = true }) { LineIcon(Ico.MORE, pal.text, size = 22.dp, weight = 2.6f) }
-            DropdownMenu(more, { more = false }) {
-                DropdownMenuItem({ Text("페이지") }, { more = false; pages() }, leadingIcon = { LineIcon(Ico.PAGES, pal.text) })
-                DropdownMenuItem({ Text("PDF 내보내기") }, { more = false; export() }, leadingIcon = { LineIcon(Ico.EXPORT, pal.text) })
-                DropdownMenuItem(
-                    { Text(if (ed.fingerDraw) "손가락 필기 끄기" else "손가락 필기 켜기") },
-                    { more = false; ed.fingerDraw = !ed.fingerDraw }, leadingIcon = { LineIcon(Ico.HAND, pal.text) },
-                )
+            Menu(more, { more = false }) {
+                MenuItem("읽기 모드", Ico.EDIT, onClick = read)
+                MenuItem(if (ed.spread) "한 쪽 보기" else "두 쪽 보기", Ico.PAGES) { ed.showSpread(!ed.spread) }
+                MenuItem("페이지", Ico.PAGES, onClick = pages)
+                MenuItem("이미지", Ico.IMAGE, onClick = image)
+                MenuItem("PDF 내보내기", Ico.EXPORT, onClick = export)
+                MenuItem(if (ed.fingerDraw) "손가락 필기 끄기" else "손가락 필기 켜기", Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
             }
         }
     }
@@ -981,7 +1152,7 @@ private fun ToolPalette(ed: EditorState, modifier: Modifier, onDrag: (Offset) ->
                 }
             }
             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
-            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, "지우개") { ed.tool = Tool.Eraser }
+            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, "지우개") { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
             ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, "올가미 선택") { ed.tool = Tool.Lasso }
             ToolGlyph("text", Color.Unspecified, ed.tool == Tool.Text, "글상자") { ed.tool = Tool.Text }
             Box(
@@ -1003,40 +1174,71 @@ private fun ToolPalette(ed: EditorState, modifier: Modifier, onDrag: (Offset) ->
 private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -> Unit) {
     val pen = ed.pens[i]
     fun set(p: Pen) { ed.pens[i] = p }
+    val maxH = with(LocalDensity.current) { (ed.viewH - 24.dp.toPx()).toDp() }
+    val alpha = (pen.color ushr 24) / 255f
     Column(
-        modifier.width(320.dp).shadow(12.dp, RoundedCornerShape(16.dp)).background(pal.surface, RoundedCornerShape(16.dp)).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier.width(300.dp).heightIn(max = maxH).shadow(12.dp, RoundedCornerShape(16.dp)).background(pal.surface, RoundedCornerShape(16.dp))
+            .pointerInput(Unit) { detectTapGestures { } } // 패널 안을 눌러도 아래 필기 화면으로 전달되지 않게 (펜 설정이 꺼지던 문제)
+            .verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, label = { Text("이름") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, singleLine = true, modifier = Modifier.weight(1f), textStyle = TextStyle(fontSize = 15.sp))
+            Button(onClick = close) { Text("완료") }
+        }
         PenPreview(pen)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("marker" to "볼펜", "pen" to "브러시(필압)", "hl" to "형광펜").forEach { (f, label) ->
+            listOf("marker" to "볼펜", "pen" to "브러시", "hl" to "형광펜").forEach { (f, label) ->
                 FilterChip(pen.family == f, { set(pen.copy(family = f, under = f == "hl")) }, label = { Text(label) })
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Swatches.forEach { c ->
                 val same = (c and 0xFFFFFF) == (pen.color and 0xFFFFFF)
                 Box(
                     Modifier.size(24.dp).background(Color(c), CircleShape)
-                        .border(if (same) 3.dp else 0.dp, pal.accent, CircleShape)
+                        .border(if (same) 3.dp else 1.dp, if (same) pal.accent else pal.line, CircleShape)
                         .clickable { set(pen.copy(color = (pen.color and 0xFF000000.toInt()) or (c and 0xFFFFFF))) }
                 )
             }
         }
-        Text("굵기 ${"%.1f".format(pen.size)}", fontSize = 13.sp)
-        Slider(pen.size, { set(pen.copy(size = it)) }, valueRange = 0.5f..40f)
-        val alpha = (pen.color ushr 24) / 255f
-        Text("투명도 ${(alpha * 100).roundToInt()}%", fontSize = 13.sp)
-        Slider(alpha, { set(pen.copy(color = ((it * 255).roundToInt() shl 24) or (pen.color and 0xFFFFFF))) }, valueRange = 0.05f..1f)
+        Column {
+            Row { Text("굵기", Modifier.weight(1f), fontSize = 13.sp); Text("%.1f".format(pen.size), fontSize = 13.sp, color = pal.muted) }
+            Slider(pen.size, { set(pen.copy(size = it)) }, valueRange = 0.5f..40f)
+        }
+        Column {
+            Row { Text("투명도", Modifier.weight(1f), fontSize = 13.sp); Text("${(alpha * 100).roundToInt()}%", fontSize = 13.sp, color = pal.muted) }
+            Slider(alpha, { set(pen.copy(color = ((it * 255).roundToInt() shl 24) or (pen.color and 0xFFFFFF))) }, valueRange = 0.05f..1f)
+        }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("글씨 아래에 칠하기", Modifier.weight(1f), fontSize = 13.sp)
             Switch(pen.under, { set(pen.copy(under = it)) })
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (ed.pens.size > 1) TextButton(onClick = { ed.pens.removeAt(i); ed.tool = Tool.P(0); close() }) { Text("이 펜 삭제", color = pal.danger) }
-            Spacer(Modifier.weight(1f))
+        if (ed.pens.size > 1) TextButton(onClick = { ed.pens.removeAt(i); ed.tool = Tool.P(0); close() }) { Text("이 펜 삭제", color = pal.danger) }
+    }
+}
+
+@Composable
+private fun EraserSettings(ed: EditorState, modifier: Modifier, close: () -> Unit) {
+    Column(
+        modifier.width(260.dp).shadow(12.dp, RoundedCornerShape(16.dp)).background(pal.surface, RoundedCornerShape(16.dp))
+            .pointerInput(Unit) { detectTapGestures { } }.padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("지우개", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Button(onClick = close) { Text("완료") }
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            FilterChip(!ed.eraserPartial, { ed.eraserPartial = false }, label = { Text("획 지우개") })
+            FilterChip(ed.eraserPartial, { ed.eraserPartial = true }, label = { Text("부분 지우개") })
+        }
+        Column {
+            Row { Text("크기", Modifier.weight(1f), fontSize = 13.sp); Text("${ed.eraserR.roundToInt()}", fontSize = 13.sp, color = pal.muted) }
+            Slider(ed.eraserR, { ed.eraserR = it }, valueRange = 6f..60f)
+        }
+        Canvas(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)) { // 실제 화면 px 크기 그대로
+            drawCircle(Color(0xCC555555), ed.eraserR, center, style = DrawStroke(2.5f))
         }
     }
 }
@@ -1069,11 +1271,13 @@ private fun PagePanel(ed: EditorState, pdf: PdfDoc?, modifier: Modifier, close: 
     val list = rememberLazyListState(ed.current)
     val cur = ed.pages.getOrNull(ed.current) ?: ed.pages[0]
     var bgMenu by remember { mutableStateOf(false) }
+    var marksOnly by remember { mutableStateOf(false) }
     Column(
-        modifier.width(280.dp).fillMaxHeight().shadow(16.dp).background(pal.surface).padding(top = 8.dp),
+        modifier.width(280.dp).fillMaxHeight().shadow(16.dp).background(pal.surface).pointerInput(Unit) { detectTapGestures { } }.padding(top = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("페이지", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            FilterChip(marksOnly, { marksOnly = !marksOnly }, label = { Text("북마크") })
             IconButton(onClick = close) { LineIcon(Ico.CLOSE, pal.text) }
         }
         if (cur.pdfPage < 0) Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1081,17 +1285,19 @@ private fun PagePanel(ed: EditorState, pdf: PdfDoc?, modifier: Modifier, close: 
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 BACKGROUNDS.forEach { (id, label) -> FilterChip(cur.bg == id, { ed.setBg(listOf(cur), id) }, label = { Text(label) }) }
             }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("무한 스크롤 (아래로 계속 늘어남)", Modifier.weight(1f), fontSize = 13.sp)
+                Switch(cur.grow, { ed.setGrow(cur, it) })
+            }
             Box {
                 TextButton(onClick = { bgMenu = true }) { Text("모든 빈 페이지에 적용…", fontSize = 13.sp) }
-                DropdownMenu(bgMenu, { bgMenu = false }) {
-                    BACKGROUNDS.forEach { (id, label) ->
-                        DropdownMenuItem({ Text(label) }, { bgMenu = false; ed.setBg(ed.pages.filter { it.pdfPage < 0 }, id) })
-                    }
+                Menu(bgMenu, { bgMenu = false }) {
+                    BACKGROUNDS.forEach { (id, label) -> MenuItem(label) { ed.setBg(ed.pages.filter { it.pdfPage < 0 }, id) } }
                 }
             }
         }
         LazyColumn(Modifier.weight(1f), list, contentPadding = androidx.compose.foundation.layout.PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-            itemsIndexed(ed.pages, key = { _, p -> p.id }) { i, p -> PageItem(ed, pdf, p, i) }
+            itemsIndexed(ed.pages.withIndex().filter { !marksOnly || it.value.mark }, key = { _, e -> e.value.id }) { _, e -> PageItem(ed, pdf, e.value, e.index) }
             item(key = "add") {
                 Row(
                     Modifier.fillMaxWidth().height(48.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, pal.line, RoundedCornerShape(10.dp))
@@ -1113,7 +1319,7 @@ private fun PageItem(ed: EditorState, pdf: PdfDoc?, p: Page, i: Int) {
     val isCur = i == ed.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Canvas(
-            Modifier.fillMaxWidth().aspectRatio(p.w / p.h).clip(RoundedCornerShape(4.dp)).background(Color.White)
+            Modifier.fillMaxWidth().aspectRatio(p.w / minOf(p.h, p.w * 1.5f)).clip(RoundedCornerShape(4.dp)).background(Color.White)
                 .border(if (isCur) 3.dp else 1.dp, if (isCur) pal.accent else pal.line, RoundedCornerShape(4.dp))
                 .clickable { ed.goTo(i) },
         ) {
@@ -1123,11 +1329,13 @@ private fun PageItem(ed: EditorState, pdf: PdfDoc?, p: Page, i: Int) {
             val m = Matrix().apply { setScale(k, k) }
             c.save(); c.concat(m)
             drawPaper(c, p)
+            drawImages(c, p)
             for (ink in p.inks) renderer.draw(c, ink.stroke, m)
             c.restore()
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${i + 1}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal, color = if (isCur) pal.accent else pal.muted)
+            IconButton(onClick = { ed.toggleMark(p) }, Modifier.size(36.dp)) { LineIcon(Ico.BOOKMARK, if (p.mark) pal.accent else pal.muted, size = 18.dp, weight = if (p.mark) 2.8f else 1.8f) }
             IconButton(onClick = { ed.movePage(p, -1) }, Modifier.size(36.dp), enabled = i > 0) { LineIcon(Ico.UP, if (i > 0) pal.text else pal.line, size = 18.dp) }
             IconButton(onClick = { ed.movePage(p, 1) }, Modifier.size(36.dp), enabled = i < ed.pages.lastIndex) { LineIcon(Ico.DOWN, if (i < ed.pages.lastIndex) pal.text else pal.line, size = 18.dp) }
             IconButton(onClick = { ed.insertPage(i + 1, p.bg.takeIf { p.pdfPage < 0 } ?: "lined") }, Modifier.size(36.dp)) { LineIcon(Ico.PAGE_PLUS, pal.text, size = 18.dp) }
@@ -1145,7 +1353,7 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
     val pos = Modifier
         .offset { IntOffset(((ed.left(p) + t.x) * ed.zoom + ed.offX).roundToInt(), ((ed.top(p) + t.y) * ed.zoom + ed.offY).roundToInt() - with(d) { 14.dp.roundToPx() }) }
         .width(with(d) { (t.w * z).toDp() })
-    if (ed.tool != Tool.Text) {
+    if (ed.tool != Tool.Text || ed.readOnly) {
         Column(pos) {
             Spacer(Modifier.height(14.dp))
             Text(t.text, Modifier.padding(4.dp), style = style)

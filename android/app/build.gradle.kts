@@ -10,8 +10,8 @@ android {
         applicationId = "com.noteforme"
         minSdk = 29 // 저지연 필기(front-buffer)가 Android 10+
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = 2
+        versionName = "0.2"
     }
     buildFeatures { compose = true }
 }

@@ -48,6 +48,12 @@ fun drawPaper(c: Canvas, p: Page) {
     }
 }
 
+private val imgPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+fun drawImages(c: Canvas, p: Page) {
+    for (im in p.images) Pics.get(im.file)?.let { c.drawBitmap(it, null, RectF(im.x, im.y, im.x + im.w, im.y + im.h), imgPaint) }
+}
+
 /** 글상자 글씨. 화면의 BasicTextField와 같은 자리(안쪽 여백 4)와 크기 */
 fun drawTextBox(c: Canvas, t: TextBox) {
     if (t.text.isEmpty()) return
@@ -86,6 +92,7 @@ private fun writePdf(store: Store, meta: NoteMeta, pages: List<Page>, out: Outpu
                 bmp.recycle()
             }
             drawPaper(c, p)
+            drawImages(c, p)
             for (k in p.inks.sortedBy { !it.under }) ink.draw(c, k.stroke, identity)
             for (t in p.texts) drawTextBox(c, t)
             doc.finishPage(page)

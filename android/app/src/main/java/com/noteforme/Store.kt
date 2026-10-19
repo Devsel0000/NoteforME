@@ -123,7 +123,6 @@ class TextBox(x: Float, y: Float, w: Float, text: String, size: Float) {
     var fresh = false // 방금 만들어서 아직 되돌리기 기록 전
 }
 
-// bg: "plain" 무지 / "lined" 줄 / "grid" 모눈 / "dots" 점. PDF 페이지는 무시
 class PageImage(val file: String, x: Float, y: Float, w: Float, h: Float) {
     var x by mutableFloatStateOf(x)
     var y by mutableFloatStateOf(y)
@@ -138,6 +137,7 @@ object Pics {
     fun get(name: String): Bitmap? = cache.get(name) ?: BitmapFactory.decodeFile(File(dir, name).path)?.also { cache.put(name, it) }
 }
 
+// bg: "plain" 무지 / "lined" 줄 / "grid" 모눈 / "dots" 점. PDF 페이지는 무시
 class Page(val w: Float, h: Float, val pdfPage: Int, bg: String = "plain") {
     val id = uid() // 화면 목록 키 (저장 안 함)
     var h by mutableFloatStateOf(h) // 무한 스크롤 페이지는 쓰는 만큼 늘어남
@@ -161,25 +161,6 @@ fun insidePolygon(x: Float, y: Float, poly: FloatArray): Boolean {
     return inside
 }
 
-/** 올가미로 옮기거나 키운 획: 입력점을 옮겨 다시 만듦 (획 메시는 불변) */
-fun Ink.transformed(m: Matrix, k: Float): Ink {
-    val inp = stroke.inputs
-    val si = StrokeInput()
-    val pt = FloatArray(2)
-    val b = MutableStrokeInputBatch()
-    var last: Pair<Float, Float>? = null
-    for (i in 0 until inp.size) {
-        inp.populate(i, si)
-        pt[0] = si.x; pt[1] = si.y
-        m.mapPoints(pt)
-        if (last == pt[0] to pt[1]) continue
-        last = pt[0] to pt[1]
-        b.add(si.toolType, pt[0], pt[1], si.elapsedTimeMillis, pressure = si.pressure, tiltRadians = si.tiltRadians, orientationRadians = si.orientationRadians)
-    }
-    val brush = stroke.brush.copy(size = (stroke.brush.size * k).coerceAtLeast(EPSILON * 2))
-    return Ink(Stroke(brush, b), family, under)
-}
-
 private class Pt(val x: Float, val y: Float, val t: Long, val p: Float, val tilt: Float, val o: Float)
 
 private fun Ink.points(): List<Pt> {
@@ -188,7 +169,8 @@ private fun Ink.points(): List<Pt> {
     return List(inp.size) { inp.populate(it, si); Pt(si.x, si.y, si.elapsedTimeMillis, si.pressure, si.tiltRadians, si.orientationRadians) }
 }
 
-private fun Ink.rebuild(run: List<Pt>): Ink {
+/** 입력점으로 획을 다시 만듦 (획 메시는 불변이라 고칠 수 없음) */
+private fun Ink.rebuild(run: List<Pt>, brush: Brush = stroke.brush): Ink {
     val b = MutableStrokeInputBatch()
     val tool = stroke.inputs.getToolType()
     val t0 = run[0].t
@@ -198,7 +180,14 @@ private fun Ink.rebuild(run: List<Pt>): Ink {
         last = q
         b.add(tool, q.x, q.y, q.t - t0, pressure = q.p, tiltRadians = q.tilt, orientationRadians = q.o)
     }
-    return Ink(Stroke(stroke.brush, b), family, under)
+    return Ink(Stroke(brush, b), family, under)
+}
+
+/** 올가미로 옮기거나 키운 획 */
+fun Ink.transformed(m: Matrix, k: Float): Ink {
+    val xy = FloatArray(2)
+    val moved = points().map { q -> xy[0] = q.x; xy[1] = q.y; m.mapPoints(xy); Pt(xy[0], xy[1], q.t, q.p, q.tilt, q.o) }
+    return rebuild(moved, stroke.brush.copy(size = (stroke.brush.size * k).coerceAtLeast(EPSILON * 2)))
 }
 
 private fun lerp(a: Pt, b: Pt, s: Float) = Pt(
@@ -494,7 +483,10 @@ class Store(dir: File) {
             }
         }
 
-    fun writeNote(meta: NoteMeta, pages: List<Page>) = write(noteFile(meta.id), JSONObject().put("pages", JSONArray(pages.map { p ->
+    // 자동 저장(IO 스레드)과 즉시 저장(앱을 내릴 때, 메인 스레드)이 겹칠 수 있음 → 같은 파일에 동시에 쓰지 않게 잠금
+    fun writeNote(meta: NoteMeta, pages: List<Page>) = synchronized(notesDir) { writeNoteJson(meta, pages) }
+
+    private fun writeNoteJson(meta: NoteMeta, pages: List<Page>) = write(noteFile(meta.id), JSONObject().put("pages", JSONArray(pages.map { p ->
         JSONObject().put("w", p.w.toDouble()).put("h", p.h.toDouble()).put("pdfPage", p.pdfPage).put("bg", p.bg).put("grow", p.grow).put("mark", p.mark)
             .put("inks", JSONArray(p.inks.map(::inkToJson)))
             .put("images", JSONArray(p.images.map { JSONObject().put("f", it.file).put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("h", r2(it.h)) }))

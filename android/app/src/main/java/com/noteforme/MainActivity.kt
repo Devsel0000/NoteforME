@@ -1,5 +1,6 @@
 package com.noteforme
 
+import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Bundle
@@ -8,6 +9,13 @@ import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -94,6 +102,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.lifecycleScope
 import java.text.DateFormat
 import java.util.Date
 import kotlinx.coroutines.Dispatchers
@@ -106,20 +115,43 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        val store = Store(filesDir)
+        AppFonts.setResources(resources)
+        // 무거운 텍스처/폰트 초기화는 백그라운드에서 워밍업하여 초기 화면 진입 지연을 없앰
+        lifecycleScope.launch(Dispatchers.Default) {
+            InkTextures.init(resources)
+            AppFonts.init(resources)
+        }
+        val store = Store(filesDir, resources)
         setContent {
             NoteTheme {
                 var open by remember { mutableStateOf<NoteMeta?>(null) }
                 Box(Modifier.fillMaxSize().background(pal.bg).safeDrawingPadding()) {
-                    val note = open
-                    if (note == null) Library(store) { open = it }
-                    else {
-                        BackHandler { open = null }
-                        EditorScreen(store, note) { open = null }
+                    AnimatedContent(
+                        targetState = open,
+                        transitionSpec = {
+                            if (targetState != null) {
+                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.88f, animationSpec = tween(260)))
+                                    .togetherWith(fadeOut(tween(200)) + scaleOut(targetScale = 1.06f, animationSpec = tween(200)))
+                            } else {
+                                (fadeIn(tween(220)) + scaleIn(initialScale = 1.06f, animationSpec = tween(220)))
+                                    .togetherWith(fadeOut(tween(220)) + scaleOut(targetScale = 0.88f, animationSpec = tween(220)))
+                            }
+                        },
+                        label = "screen_transition"
+                    ) { note ->
+                        if (note == null) Library(store) { open = it }
+                        else {
+                            EditorScreen(store, note) { open = null }
+                        }
                     }
                 }
             }
         }
+    }
+
+    override fun onPause() {
+        super.onPause()
+        onStopSave?.invoke()
     }
 
     override fun onStop() {
@@ -129,12 +161,14 @@ class MainActivity : ComponentActivity() {
 }
 
 
+private val SUPPORTED_DOC_TYPES = arrayOf("*/*")
 private const val ALL = "" // 사이드바 "모든 노트" 줄
 private const val TRASH = "#trash" // 폴더 자리에 들어가는 휴지통 표시
 
 @Composable
 private fun Library(store: Store, open: (NoteMeta) -> Unit) {
     var folder by remember { mutableStateOf<String?>(null) }
+    var collapsedFolders by remember { mutableStateOf(setOf<String>()) }
     var query by remember { mutableStateOf("") }
     var newFolder by remember { mutableStateOf(false) }
     var newFolderParent by remember { mutableStateOf<String?>(null) }
@@ -156,39 +190,114 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
             for (u in uris) try {
-                store.importPdf(ctx.contentResolver, u, displayName(ctx, u), folder)
+                store.importDocument(ctx.contentResolver, u, displayName(ctx, u), folder)
             } catch (e: Exception) {
-                Toast.makeText(ctx, "PDF를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
+                Toast.makeText(ctx, "문서를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
             }
         }
     }
 
-    if (LocalConfiguration.current.screenWidthDp < 600) {
-        PhoneLibrary(store, folder, { folder = it }, query, { query = it }, ::createIn, open) { picker.launch(arrayOf("application/pdf")) }
-    } else Row(Modifier.fillMaxSize()) {
-        val line = pal.line
+    var showBackupDialog by remember { mutableStateOf(false) }
+    val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            try {
+                ctx.contentResolver.openOutputStream(uri)!!.use { store.exportBackup(it) }
+                withContext(Dispatchers.Main) { Toast.makeText(ctx, "전체 데이터를 성공적으로 백업했습니다.", Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { Toast.makeText(ctx, "백업 실패: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+    val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        scope.launch(Dispatchers.IO) {
+            try {
+                val count = ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) }
+                withContext(Dispatchers.Main) { Toast.makeText(ctx, "성공적으로 복원되었습니다 (노트 ${count}개).", Toast.LENGTH_SHORT).show() }
+            } catch (e: Exception) {
+                withContext(Dispatchers.Main) { Toast.makeText(ctx, "복원 실패: ${e.message}", Toast.LENGTH_LONG).show() }
+            }
+        }
+    }
+
+    if (showBackupDialog) {
+        BackupRestoreDialog(
+            onDismiss = { showBackupDialog = false },
+            onBackup = {
+                showBackupDialog = false
+                exportBackupLauncher.launch("NoteforME_Backup_${System.currentTimeMillis()}.zip")
+            },
+            onRestore = {
+                showBackupDialog = false
+                importBackupLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
+            }
+        )
+    }
+
+    val config = LocalConfiguration.current
+    val compact = config.screenWidthDp < 600
+    val isPortrait = config.orientation == Configuration.ORIENTATION_PORTRAIT
+    var sidebarOpen by remember { mutableStateOf(false) }
+
+    val notesSnapshot = store.notes.toList()
+    val foldersSnapshot = store.folders.toList()
+    val liveCount = remember(notesSnapshot) { notesSnapshot.count { it.trashed == 0L } }
+    val folderNoteCounts = remember(notesSnapshot) {
+        notesSnapshot.asSequence().filter { it.trashed == 0L }.groupingBy { it.folderId }.eachCount()
+    }
+    val childFolderCounts = remember(foldersSnapshot) {
+        foldersSnapshot.groupingBy { it.parentId }.eachCount()
+    }
+
+    if (!compact && isPortrait && sidebarOpen) {
+        BackHandler { sidebarOpen = false }
+    }
+
+    @Composable
+    fun SidebarView(modifier: Modifier = Modifier, onClose: (() -> Unit)? = null) {
         Column(
-            Modifier.width(260.dp).fillMaxHeight()
-                .drawBehind { drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }
-                .padding(16.dp, 20.dp).verticalScroll(rememberScrollState()),
+            modifier.verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text("NoteforME", fontSize = 21.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp, modifier = Modifier.padding(12.dp, 4.dp, 12.dp, 20.dp))
+            Row(
+                Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 16.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "NoteforME",
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    letterSpacing = (-0.3).sp,
+                    modifier = Modifier.weight(1f)
+                )
+                if (onClose != null) {
+                    IconButton(onClick = onClose, modifier = Modifier.size(36.dp)) {
+                        LineIcon(Ico.CLOSE, pal.muted, size = 18.dp)
+                    }
+                }
+            }
+
             // 폴더를 길게 눌러 끌기: 다른 폴더 위/아래 가장자리 = 그 앞/뒤, 가운데 = 그 안, "모든 노트" = 최상위
             val target = if (dragId != null) dropTarget() else null
             FolderRow(
-                "모든 노트", Ico.NOTES, store.live.size, folder == null, 0, null, {},
+                "모든 노트", Ico.NOTES, liveCount, folder == null, 0, null, {},
                 Modifier.onGloballyPositioned { rows[ALL] = it.boundsInRoot() },
                 hint = if (dragId != null && target != null && target.first == null) 0 else null,
-            ) { folder = null }
+            ) {
+                folder = null
+                if (isPortrait) sidebarOpen = false
+            }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text("폴더", Modifier.weight(1f), fontSize = 12.sp, color = pal.muted, fontWeight = FontWeight.SemiBold)
                 IconButton(onClick = { createIn(null) }, Modifier.size(36.dp)) { LineIcon(Ico.PLUS, pal.muted, size = 18.dp) }
             }
-            // ponytail: 트리는 항상 다 펼쳐 보임. 폴더가 많아지면 접기/펴기 추가
-            for ((f, depth) in store.tree()) {
+            // 폴더 트리: 접기/펴기 지원
+            for ((f, depth) in store.tree(collapsed = collapsedFolders)) {
+                val hasChildren = (childFolderCounts[f.id] ?: 0) > 0
+                val isCollapsed = f.id in collapsedFolders
                 FolderRow(
-                    f.name, Ico.FOLDER, store.live.count { it.folderId == f.id }, folder == f.id, depth, f to store, { createIn(f.id) },
+                    f.name, Ico.FOLDER, folderNoteCounts[f.id] ?: 0, folder == f.id, depth, f to store, { createIn(f.id) },
                     Modifier.onGloballyPositioned { rows[f.id] = it.boundsInRoot() }
                         .pointerInput(f.id) {
                             detectDragGesturesAfterLongPress(
@@ -204,84 +313,223 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
                         },
                     hint = target?.takeIf { it.first?.id == f.id }?.second,
                     dim = dragId == f.id,
-                ) { folder = f.id }
+                    isCollapsed = isCollapsed,
+                    onToggleCollapse = if (hasChildren) { { collapsedFolders = if (isCollapsed) collapsedFolders - f.id else collapsedFolders + f.id } } else null,
+                ) {
+                    folder = f.id
+                    if (isPortrait) sidebarOpen = false
+                }
             }
             if (store.folders.isEmpty()) DashedButton("새 폴더 만들기", Ico.FOLDER_PLUS, Modifier.fillMaxWidth().padding(top = 4.dp)) { createIn(null) }
-            FolderRow("휴지통", Ico.TRASH, store.trashedNotes.size, inTrash, 0, null, {}, Modifier.padding(top = 12.dp)) { folder = TRASH }
+            FolderRow("휴지통", Ico.TRASH, store.trashedNotes.size, inTrash, 0, null, {}, Modifier.padding(top = 12.dp)) {
+                folder = TRASH
+                if (isPortrait) sidebarOpen = false
+            }
             Spacer(Modifier.weight(1f).height(24.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pal.line.copy(alpha = 0.5f)).padding(12.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(pal.line.copy(alpha = 0.5f))
+                    .clickable { showBackupDialog = true }.padding(12.dp),
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
-                LineIcon(Ico.CLOUD, pal.muted, size = 18.dp)
-                Text("클라우드 동기화 · 준비 중", fontSize = 13.sp, color = pal.muted)
+                LineIcon(Ico.DOWNLOAD, pal.accent, size = 18.dp)
+                Text("데이터 백업 및 복원", fontSize = 13.sp, fontWeight = FontWeight.Medium)
             }
         }
+    }
 
-        Column(Modifier.weight(1f).padding(32.dp, 24.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
-            val cur = store.folders.find { it.id == folder }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    if (cur != null) Row(
-                        Modifier.clip(RoundedCornerShape(6.dp)).clickable { folder = cur.parentId }.padding(end = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        LineIcon(Ico.BACK, pal.muted, size = 16.dp)
-                        Text(store.path(cur.parentId).ifEmpty { "모든 노트" }, fontSize = 13.sp, color = pal.muted)
+    if (compact) {
+        PhoneLibrary(store, folder, { folder = it }, query, { query = it }, ::createIn, open, onBackupClick = { showBackupDialog = true }) { picker.launch(SUPPORTED_DOC_TYPES) }
+    } else Box(Modifier.fillMaxSize()) {
+        val cur = store.folders.find { it.id == folder }
+        val contentPaddingH = if (isPortrait) 20.dp else 32.dp
+        val contentPaddingV = if (isPortrait) 16.dp else 24.dp
+
+        Row(Modifier.fillMaxSize()) {
+            if (!isPortrait) {
+                // 가로 모드 태블릿: 좌측 고정 사이드바
+                val line = pal.line
+                SidebarView(
+                    Modifier.width(260.dp).fillMaxHeight()
+                        .drawBehind { drawLine(line, Offset(size.width, 0f), Offset(size.width, size.height), 1.dp.toPx()) }
+                        .padding(16.dp, 20.dp)
+                )
+            }
+
+            // 본문 영역
+            Column(
+                Modifier.weight(1f).fillMaxHeight().padding(horizontal = contentPaddingH, vertical = contentPaddingV),
+                verticalArrangement = Arrangement.spacedBy(if (isPortrait) 16.dp else 24.dp)
+            ) {
+                if (isPortrait) {
+                    // [세로 모드 태블릿: 2줄 헤더]
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            // 사이드바 토글 버튼 (폴더 아이콘)
+                            IconButton(
+                                onClick = { sidebarOpen = true },
+                                modifier = Modifier.size(42.dp).clip(RoundedCornerShape(10.dp)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(10.dp))
+                            ) {
+                                LineIcon(Ico.FOLDER, pal.accent, size = 20.dp)
+                            }
+
+                            Column(Modifier.weight(1f)) {
+                                if (cur != null) Row(
+                                    Modifier.clip(RoundedCornerShape(6.dp)).clickable { folder = cur.parentId }.padding(end = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    LineIcon(Ico.BACK, pal.muted, size = 14.dp)
+                                    Text(store.path(cur.parentId).ifEmpty { "모든 노트" }, fontSize = 12.sp, color = pal.muted)
+                                }
+                                Text(
+                                    cur?.name ?: if (inTrash) "휴지통" else "모든 노트",
+                                    fontSize = 24.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    letterSpacing = (-0.5).sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            if (inTrash) EmptyTrashButton(store)
+                            if (!inTrash) OutlinedButton(
+                                onClick = { picker.launch(SUPPORTED_DOC_TYPES) },
+                                modifier = Modifier.height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(1.dp, pal.line),
+                                colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.surface, contentColor = pal.text),
+                                contentPadding = PaddingValues(horizontal = 12.dp)
+                            ) {
+                                LineIcon(Ico.PDF, pal.text, size = 17.dp)
+                                Spacer(Modifier.width(6.dp))
+                                Text("가져오기", fontSize = 14.sp)
+                            }
+                            if (!inTrash) Button(
+                                onClick = { open(store.newNote(folder)) },
+                                modifier = Modifier.height(42.dp),
+                                shape = RoundedCornerShape(12.dp),
+                                contentPadding = PaddingValues(horizontal = 14.dp)
+                            ) {
+                                LineIcon(Ico.PLUS, LocalContentColor.current, size = 17.dp, weight = 2.2f)
+                                Spacer(Modifier.width(6.dp))
+                                Text("새 노트", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+
+                        // 2행: 전체 너비 검색창
+                        SearchField(query, { query = it }, Modifier.fillMaxWidth())
                     }
-                    Text(cur?.name ?: if (inTrash) "휴지통" else "모든 노트", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                SearchField(query, { query = it }, Modifier.width(260.dp))
-                if (inTrash) EmptyTrashButton(store)
-                if (!inTrash) OutlinedButton(
-                    onClick = { picker.launch(arrayOf("application/pdf")) }, Modifier.height(44.dp),
-                    shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, pal.line),
-                    colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.surface, contentColor = pal.text),
-                ) {
-                    LineIcon(Ico.PDF, pal.text, size = 18.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("PDF 가져오기", fontSize = 15.sp)
-                }
-                if (!inTrash) Button(onClick = { open(store.newNote(folder)) }, Modifier.height(44.dp), shape = RoundedCornerShape(12.dp)) {
-                    LineIcon(Ico.PLUS, LocalContentColor.current, size = 18.dp, weight = 2.2f)
-                    Spacer(Modifier.width(8.dp))
-                    Text("새 노트", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
-                }
-            }
-            // 검색 중에는 폴더와 상관없이 전체에서 찾음
-            val shown = if (inTrash) store.trashedNotes.filter { it.title.contains(query, ignoreCase = true) }.sortedByDescending { it.trashed }
-            else store.live
-                .filter { (query.isNotEmpty() || folder == null || it.folderId == folder) && it.title.contains(query, ignoreCase = true) }
-                .sortedByDescending { it.updated }
-            val subs = if (folder == null || query.isNotEmpty() || inTrash) emptyList() else store.children(folder)
-            if (shown.isEmpty() && subs.isEmpty() && (folder == null || query.isNotEmpty() || inTrash)) {
-                Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
-                    LineIcon(if (query.isEmpty()) Ico.NOTES else Ico.SEARCH, pal.muted, size = 40.dp, weight = 1.4f)
-                    Spacer(Modifier.height(12.dp))
-                    Text(if (query.isNotEmpty()) "'$query'에 맞는 노트가 없습니다" else if (inTrash) "휴지통이 비어 있습니다" else "아직 노트가 없습니다", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                    if (query.isEmpty() && !inTrash) Text("새 노트를 만들거나 PDF를 가져와 보세요", fontSize = 14.sp, color = pal.muted)
-                }
-                return@Column
-            }
-            LazyVerticalGrid(GridCells.Adaptive(180.dp), horizontalArrangement = Arrangement.spacedBy(24.dp), verticalArrangement = Arrangement.spacedBy(28.dp)) {
-                items(subs, key = { "f" + it.id }) { f ->
-                    Row(
-                        Modifier.fillMaxWidth().height(68.dp).clip(RoundedCornerShape(12.dp)).background(pal.surface)
-                            .border(1.dp, pal.line, RoundedCornerShape(12.dp)).clickable { folder = f.id }.padding(horizontal = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    ) {
-                        LineIcon(Ico.FOLDER, pal.accent, size = 24.dp)
-                        Column {
-                            Text(f.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text("폴더 ${store.children(f.id).size} · 노트 ${store.live.count { it.folderId == f.id }}", fontSize = 12.sp, color = pal.muted)
+                } else {
+                    // [가로 모드 태블릿: 1줄 헤더]
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            if (cur != null) Row(
+                                Modifier.clip(RoundedCornerShape(6.dp)).clickable { folder = cur.parentId }.padding(end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                LineIcon(Ico.BACK, pal.muted, size = 16.dp)
+                                Text(store.path(cur.parentId).ifEmpty { "모든 노트" }, fontSize = 13.sp, color = pal.muted)
+                            }
+                            Text(cur?.name ?: if (inTrash) "휴지통" else "모든 노트", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        SearchField(query, { query = it }, Modifier.width(260.dp))
+                        if (inTrash) EmptyTrashButton(store)
+                        if (!inTrash) OutlinedButton(
+                            onClick = { picker.launch(SUPPORTED_DOC_TYPES) }, Modifier.height(44.dp),
+                            shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, pal.line),
+                            colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.surface, contentColor = pal.text),
+                        ) {
+                            LineIcon(Ico.PDF, pal.text, size = 18.dp)
+                            Spacer(Modifier.width(8.dp))
+                            Text("문서 가져오기", fontSize = 15.sp)
+                        }
+                        if (!inTrash) Button(onClick = { open(store.newNote(folder)) }, Modifier.height(44.dp), shape = RoundedCornerShape(12.dp)) {
+                            LineIcon(Ico.PLUS, LocalContentColor.current, size = 18.dp, weight = 2.2f)
+                            Spacer(Modifier.width(8.dp))
+                            Text("새 노트", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
-                if (folder != null && !inTrash && query.isEmpty()) {
-                    item(key = "newSub") { DashedButton("하위 폴더", Ico.FOLDER_PLUS, Modifier.fillMaxWidth().height(68.dp)) { createIn(folder) } }
-                    item(key = "gap", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(0.dp)) } // 폴더 줄과 노트 줄 분리
+
+                // 검색 및 필터링 결과 카드 그리드
+                val shown = remember(notesSnapshot, folder, query, inTrash) {
+                    if (inTrash) notesSnapshot.filter { it.trashed > 0L && it.title.contains(query, ignoreCase = true) }.sortedByDescending { it.trashed }
+                    else notesSnapshot
+                        .filter { it.trashed == 0L && (query.isNotEmpty() || folder == null || it.folderId == folder) && it.title.contains(query, ignoreCase = true) }
+                        .sortedByDescending { it.updated }
                 }
-                items(shown, key = { it.id }) { NoteCard(store, it, inTrash) { if (!inTrash) open(it) } }
+                val subs = remember(foldersSnapshot, folder, query, inTrash) {
+                    if (folder == null || query.isNotEmpty() || inTrash) emptyList() else store.children(folder)
+                }
+                if (shown.isEmpty() && subs.isEmpty() && (folder == null || query.isNotEmpty() || inTrash)) {
+                    Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        LineIcon(if (query.isEmpty()) Ico.NOTES else Ico.SEARCH, pal.muted, size = 40.dp, weight = 1.4f)
+                        Spacer(Modifier.height(12.dp))
+                        Text(if (query.isNotEmpty()) "'$query'에 맞는 노트가 없습니다" else if (inTrash) "휴지통이 비어 있습니다" else "아직 노트가 없습니다", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                        if (query.isEmpty() && !inTrash) Text("새 노트를 만들거나 PDF를 가져와 보세요", fontSize = 14.sp, color = pal.muted)
+                    }
+                    return@Box
+                }
+
+                AnimatedContent(
+                    targetState = folder,
+                    transitionSpec = {
+                        (fadeIn(tween(220)) + scaleIn(initialScale = 0.94f, animationSpec = tween(220)))
+                            .togetherWith(fadeOut(tween(160)))
+                    },
+                    label = "folder_grid",
+                    modifier = Modifier.weight(1f),
+                ) { _ ->
+                    val cardMinWidth = if (isPortrait) 155.dp else 180.dp
+                    val gridSpacing = if (isPortrait) 16.dp else 24.dp
+                    LazyVerticalGrid(
+                        GridCells.Adaptive(cardMinWidth),
+                        horizontalArrangement = Arrangement.spacedBy(gridSpacing),
+                        verticalArrangement = Arrangement.spacedBy(gridSpacing + 4.dp)
+                    ) {
+                        items(subs, key = { "f" + it.id }) { f ->
+                            Row(
+                                Modifier.fillMaxWidth().height(68.dp).clip(RoundedCornerShape(12.dp)).background(pal.surface)
+                                    .border(1.dp, pal.line, RoundedCornerShape(12.dp)).clickable { folder = f.id }.padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            ) {
+                                LineIcon(Ico.FOLDER, pal.accent, size = 24.dp)
+                                Column {
+                                    Text(f.name, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("폴더 ${childFolderCounts[f.id] ?: 0} · 노트 ${folderNoteCounts[f.id] ?: 0}", fontSize = 12.sp, color = pal.muted)
+                                }
+                            }
+                        }
+                        if (folder != null && !inTrash && query.isEmpty()) {
+                            item(key = "newSub") { DashedButton("하위 폴더", Ico.FOLDER_PLUS, Modifier.fillMaxWidth().height(68.dp)) { createIn(folder) } }
+                            item(key = "newNoteInFolder") { DashedButton("새 노트", Ico.PLUS, Modifier.fillMaxWidth().height(68.dp)) { open(store.newNote(folder)) } }
+                            item(key = "gap", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(0.dp)) } // 폴더 줄과 노트 줄 분리
+                        }
+                        items(shown, key = { it.id }) { NoteCard(store, it, inTrash) { if (!inTrash) open(it) } }
+                    }
+                }
+            }
+        }
+
+        // 세로 모드 태블릿: 오버레이 사이드바 (딤 배경 + 슬라이딩 드로어)
+        if (isPortrait && sidebarOpen) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .clickable { sidebarOpen = false }
+            ) {
+                Box(
+                    Modifier.width(280.dp).fillMaxHeight()
+                        .shadow(16.dp)
+                        .background(pal.surface)
+                        .clickable(enabled = false) { }
+                        .padding(16.dp, 20.dp)
+                ) {
+                    SidebarView(Modifier.fillMaxSize(), onClose = { sidebarOpen = false })
+                }
             }
         }
     }
@@ -294,7 +542,9 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
 @Composable
 private fun FolderRow(
     name: String, icon: String, count: Int, selected: Boolean, depth: Int, edit: Pair<Folder, Store>?, addSub: () -> Unit,
-    modifier: Modifier = Modifier, hint: Int? = null, dim: Boolean = false, onClick: () -> Unit,
+    modifier: Modifier = Modifier, hint: Int? = null, dim: Boolean = false,
+    isCollapsed: Boolean = false, onToggleCollapse: (() -> Unit)? = null,
+    onClick: () -> Unit,
 ) {
     val accent = pal.accent
     Row(
@@ -314,8 +564,19 @@ private fun FolderRow(
             .clickable(onClick = onClick).padding(start = 12.dp + 16.dp * depth),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (onToggleCollapse != null) {
+            Box(
+                Modifier.size(20.dp).clickable(onClick = onToggleCollapse),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(if (isCollapsed) "▶" else "▼", fontSize = 9.sp, color = pal.muted)
+            }
+            Spacer(Modifier.width(2.dp))
+        } else if (edit != null) {
+            Spacer(Modifier.width(22.dp))
+        }
         LineIcon(icon, if (selected || edit != null) pal.accent else pal.muted, size = 19.dp)
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(8.dp))
         Text(name, Modifier.weight(1f), fontSize = 15.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, maxLines = 1, overflow = TextOverflow.Ellipsis)
         Text("$count", fontSize = 13.sp, color = pal.muted, modifier = Modifier.padding(end = if (edit == null) 12.dp else 0.dp))
         if (edit != null) FolderMenu(edit.first, edit.second, addSub)
@@ -356,15 +617,26 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
     val ctx = LocalContext.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // ponytail: 썸네일 대신 자리표시. 첫 페이지 미리보기는 노트 저장 시 작은 PNG로 남기면 됨
-        val thumb by produceState<ImageBitmap?>(null, n.updated, store.thumbTick) {
+        val cachedThumb = remember(n.id, n.updated, store.thumbTick) {
+            synchronized(store.noteThumbCache) { store.noteThumbCache.get(n.id)?.second }
+        }
+        val thumb by produceState<ImageBitmap?>(cachedThumb, n.id, n.updated, store.thumbTick) {
+            if (cachedThumb != null) {
+                value = cachedThumb
+                return@produceState
+            }
             value = withContext(Dispatchers.IO) {
                 val f = store.thumbFile(n.id)
-                if (!f.exists()) try { // 썸네일 기능 전에 만든 노트
-                    store.writeThumb(n, store.loadNote(n)[0])
+                if (!f.exists()) try { // 썸네일 기능 전에 만든 노트 (첫 페이지만 빠르게 파싱)
+                    store.writeThumb(n, store.loadFirstPage(n))
                 } catch (e: Exception) {
                     Log.w("NoteforME", "썸네일 생성 실패 ${n.id}", e)
                 }
-                BitmapFactory.decodeFile(f.path)?.asImageBitmap()
+                BitmapFactory.decodeFile(f.path)?.let { bmp ->
+                    val ib = bmp.asImageBitmap()
+                    synchronized(store.noteThumbCache) { store.noteThumbCache.put(n.id, bmp to ib) }
+                    ib
+                }
             }
         }
         Box(
@@ -430,7 +702,7 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
 @Composable
 private fun PhoneLibrary(
     store: Store, folder: String?, setFolder: (String?) -> Unit, query: String, setQuery: (String) -> Unit,
-    createIn: (String?) -> Unit, open: (NoteMeta) -> Unit, importPdf: () -> Unit,
+    createIn: (String?) -> Unit, open: (NoteMeta) -> Unit, onBackupClick: () -> Unit, importPdf: () -> Unit,
 ) {
     var fab by remember { mutableStateOf(false) }
     var searching by remember { mutableStateOf(false) }
@@ -445,7 +717,10 @@ private fun PhoneLibrary(
                     Text(cur?.name ?: if (inTrash) "휴지통" else "NoteforME", fontSize = 22.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (inTrash) EmptyTrashButton(store)
-                else IconButton(onClick = { setFolder(TRASH) }) { LineIcon(Ico.TRASH, pal.text, size = 22.dp) }
+                else {
+                    IconButton(onClick = onBackupClick) { LineIcon(Ico.DOWNLOAD, pal.text, size = 22.dp) }
+                    IconButton(onClick = { setFolder(TRASH) }) { LineIcon(Ico.TRASH, pal.text, size = 22.dp) }
+                }
                 IconButton(onClick = { searching = !searching; if (!searching) setQuery("") }) { LineIcon(if (searching) Ico.CLOSE else Ico.SEARCH, pal.text, size = 22.dp) }
                 if (cur != null) FolderMenu(cur, store) { createIn(cur.id) }
             }
@@ -477,7 +752,7 @@ private fun PhoneLibrary(
         }
         if (!inTrash) Column(Modifier.align(Alignment.BottomEnd).padding(16.dp, 24.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (fab) {
-                FabItem("PDF 가져오기", Ico.PDF) { fab = false; importPdf() }
+                FabItem("문서 가져오기", Ico.PDF) { fab = false; importPdf() }
                 FabItem("새 노트", Ico.NOTES) { fab = false; open(store.newNote(folder)) }
             }
             Box(
@@ -623,4 +898,43 @@ fun NameDialog(title: String, initial: String, dismiss: () -> Unit, done: (Strin
 private fun displayName(ctx: android.content.Context, uri: Uri): String =
     ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
-    }?.removeSuffix(".pdf")?.removeSuffix(".PDF") ?: "PDF"
+    } ?: "문서"
+
+@Composable
+private fun BackupRestoreDialog(
+    onDismiss: () -> Unit,
+    onBackup: () -> Unit,
+    onRestore: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("데이터 전체 백업 및 복원", fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Text("노트, 폴더, 이미지, 가져온 문서를 ZIP 파일 하나로 저장하거나 되살립니다.", fontSize = 14.sp, color = pal.muted)
+                Text("복원하면 노트 목록이 백업한 때로 돌아갑니다. 그 뒤에 만든 노트는 목록에서 빠집니다.", fontSize = 13.sp, color = pal.danger)
+                OutlinedButton(
+                    onClick = onBackup,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    LineIcon(Ico.DOWNLOAD, pal.accent, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("전체 데이터 백업 파일 생성 (.zip)", color = pal.text)
+                }
+                OutlinedButton(
+                    onClick = onRestore,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    LineIcon(Ico.PDF, pal.accent, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Text("백업 파일에서 복원하기 (.zip)", color = pal.text)
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("닫기") }
+        }
+    )
+}

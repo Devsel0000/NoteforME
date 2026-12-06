@@ -44,6 +44,10 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.addPathNodes
+import android.graphics.Typeface
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -114,10 +118,24 @@ object Ico {
     const val UP = "M6 15l6 -6 6 6"
     const val DOWN = "M6 9l6 6 6 -6"
     const val EDIT = "M4 20h4L19 9l-4 -4L4 16zM13.5 6.5l4 4"
+        const val PASTE = "M9 5H7a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2V7a2 2 0 0 0 -2 -2h-2M9 5a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z"
+    const val BOLD = "M7 5h6a3.5 3.5 0 0 1 0 7H7zm0 7h7a3.5 3.5 0 0 1 0 7H7z"
+    const val ITALIC = "M11 5h6M7 19h6M14 5l-4 14"
     const val COPY = "M9 9h10a1 1 0 0 1 1 1v10a1 1 0 0 1 -1 1H9a1 1 0 0 1 -1 -1V10a1 1 0 0 1 1 -1M5 15H4a1 1 0 0 1 -1 -1V4a1 1 0 0 1 1 -1h10a1 1 0 0 1 1 1v1"
     const val MOVE = "M3 7a2 2 0 0 1 2 -2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2zM9 13h7M13 10l3 3 -3 3"
     const val CHECK = "M5 12l5 5 9 -10"
     const val PAGE_PLUS = "M7 3h10a2 2 0 0 1 2 2v14a2 2 0 0 1 -2 2H7a2 2 0 0 1 -2 -2V5a2 2 0 0 1 2 -2M12 9v6M9 12h6"
+    const val SETTINGS = "M10.3 21a1.9 1.9 0 0 1-1.8-1.3l-.4-1.2a1.9 1.9 0 0 0-2.3-1.2l-1.2.4a1.9 1.9 0 0 1-2.2-.9l-1.7-3a1.9 1.9 0 0 1 .5-2.4l1-.8a1.9 1.9 0 0 0 0-2.6l-1-.8a1.9 1.9 0 0 1-.5-2.4l1.7-3a1.9 1.9 0 0 1 2.2-.9l1.2.4a1.9 1.9 0 0 0 2.3-1.2l.4-1.2A1.9 1.9 0 0 1 10.3 3h3.4a1.9 1.9 0 0 1 1.8 1.3l.4 1.2a1.9 1.9 0 0 0 2.3 1.2l1.2-.4a1.9 1.9 0 0 1 2.2.9l1.7 3a1.9 1.9 0 0 1-.5 2.4l-1 .8a1.9 1.9 0 0 0 0 2.6l1 .8a1.9 1.9 0 0 1 .5 2.4l-1.7 3a1.9 1.9 0 0 1-2.2.9l-1.2-.4a1.9 1.9 0 0 0-2.3 1.2l-.4 1.2a1.9 1.9 0 0 1-1.8 1.3zM12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6"
+    const val GRID = "M4 4h6v6H4zm10 0h6v6h-6zM4 14h6v6H4zm10 0h6v6h-6z"
+    const val EYE = "M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8zM12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z"
+    const val EYE_OFF = "M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24M1 1l22 22"
+    const val RULER = "M19.8 4.2a2.5 2.5 0 0 0-3.5 0l-12 12a2.5 2.5 0 0 0 0 3.5l1.4 1.4a2.5 2.5 0 0 0 3.5 0l12-12a2.5 2.5 0 0 0 0-3.5zM7.5 16.5l2-2M9.5 18.5l3-3M11.5 20.5l2-2M13.5 14.5l2-2M15.5 16.5l3-3M17.5 12.5l2-2"
+    const val TAPE = "M4 7h16a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2zM8 7v10M16 7v10"
+    const val CROP = "M8 5v10a1 1 0 0 0 1 1h10M5 8h10a1 1 0 0 1 1 1v10M1 5h4M5 1v4M19 23v-4M23 19h-4"
+    const val ROTATE = "M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4M4 13a8.1 8.1 0 0 0 15.5 2M20 19v-4h-4"
+    const val DOCK = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2M4 9h16"
+    const val DOWNLOAD = "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2M7 11l5 5 5 -5M12 4v12"
+    const val MOON = "M12 3a9 9 0 1 0 9 9c0 -.46 -.04 -.92 -.1 -1.36a5.389 5.389 0 0 1 -4.4 2.26a5.405 5.405 0 0 1 -5.4 -5.4c0 -1.81 .89 -3.42 2.26 -4.4a8.88 8.88 0 0 0 -1.36 -.1"
 }
 
 @Composable
@@ -187,5 +205,113 @@ fun MenuScope.MenuItem(text: String, icon: String? = null, danger: Boolean = fal
     ) {
         if (icon != null) LineIcon(icon, if (danger) c else pal.muted, size = 18.dp)
         Text(text, fontSize = 15.sp, color = c, maxLines = 1)
+    }
+}
+
+data class AppFontOption(val key: String, val label: String)
+
+val APP_FONTS = listOf(
+    AppFontOption("sans", "나눔고딕"),
+    AppFontOption("serif", "나눔명조"),
+    AppFontOption("monospace", "코딩체"),
+    AppFontOption("rounded", "주아체"),
+    AppFontOption("handwriting", "손글씨"),
+)
+
+object AppFonts {
+    val sansFamily: FontFamily by lazy {
+        FontFamily(
+            Font(R.font.nanum_gothic_regular, FontWeight.Normal),
+            Font(R.font.nanum_gothic_bold, FontWeight.Bold),
+        )
+    }
+    val serifFamily: FontFamily by lazy {
+        FontFamily(
+            Font(R.font.nanum_myeongjo_regular, FontWeight.Normal),
+            Font(R.font.nanum_myeongjo_bold, FontWeight.Bold),
+        )
+    }
+    val monoFamily: FontFamily by lazy {
+        FontFamily(
+            Font(R.font.nanum_gothic_coding_regular, FontWeight.Normal),
+            Font(R.font.nanum_gothic_coding_bold, FontWeight.Bold),
+        )
+    }
+    val roundedFamily: FontFamily by lazy {
+        FontFamily(Font(R.font.jua_regular, FontWeight.Normal))
+    }
+    val handwritingFamily: FontFamily by lazy {
+        FontFamily(Font(R.font.nanum_pen_script_regular, FontWeight.Normal))
+    }
+
+    fun composeFamily(key: String): FontFamily = when (key) {
+        "serif" -> serifFamily
+        "monospace" -> monoFamily
+        "rounded" -> roundedFamily
+        "handwriting" -> handwritingFamily
+        else -> sansFamily
+    }
+
+    @Volatile private var cachedRes: android.content.res.Resources? = null
+    @Volatile private var sansReg: Typeface? = null
+    @Volatile private var sansBold: Typeface? = null
+    @Volatile private var serifReg: Typeface? = null
+    @Volatile private var serifBold: Typeface? = null
+    @Volatile private var monoReg: Typeface? = null
+    @Volatile private var monoBold: Typeface? = null
+    @Volatile private var roundedTf: Typeface? = null
+    @Volatile private var handwritingTf: Typeface? = null
+
+    fun setResources(res: android.content.res.Resources) {
+        cachedRes = res
+    }
+
+    @Synchronized
+    fun init(res: android.content.res.Resources) {
+        cachedRes = res
+        if (sansReg != null) return
+        runCatching { sansReg = res.getFont(R.font.nanum_gothic_regular) }
+        runCatching { sansBold = res.getFont(R.font.nanum_gothic_bold) }
+        runCatching { serifReg = res.getFont(R.font.nanum_myeongjo_regular) }
+        runCatching { serifBold = res.getFont(R.font.nanum_myeongjo_bold) }
+        runCatching { monoReg = res.getFont(R.font.nanum_gothic_coding_regular) }
+        runCatching { monoBold = res.getFont(R.font.nanum_gothic_coding_bold) }
+        runCatching { roundedTf = res.getFont(R.font.jua_regular) }
+        runCatching { handwritingTf = res.getFont(R.font.nanum_pen_script_regular) }
+    }
+
+    private fun loadIfNeeded(current: Typeface?, resId: Int): Typeface? {
+        if (current != null) return current
+        val r = cachedRes ?: return null
+        return runCatching { r.getFont(resId) }.getOrNull()
+    }
+
+    fun applyToPaint(paint: android.text.TextPaint, key: String, bold: Boolean = false, italic: Boolean = false) {
+        val (tf, hasRealBold) = when (key) {
+            "serif" -> {
+                val b = if (bold) loadIfNeeded(serifBold, R.font.nanum_myeongjo_bold)?.also { serifBold = it } else null
+                val r = b ?: loadIfNeeded(serifReg, R.font.nanum_myeongjo_regular)?.also { serifReg = it }
+                r to (b != null)
+            }
+            "monospace" -> {
+                val b = if (bold) loadIfNeeded(monoBold, R.font.nanum_gothic_coding_bold)?.also { monoBold = it } else null
+                val r = b ?: loadIfNeeded(monoReg, R.font.nanum_gothic_coding_regular)?.also { monoReg = it }
+                r to (b != null)
+            }
+            "rounded" -> (loadIfNeeded(roundedTf, R.font.jua_regular)?.also { roundedTf = it }) to false
+            "handwriting" -> (loadIfNeeded(handwritingTf, R.font.nanum_pen_script_regular)?.also { handwritingTf = it }) to false
+            else -> {
+                val b = if (bold) loadIfNeeded(sansBold, R.font.nanum_gothic_bold)?.also { sansBold = it } else null
+                val r = b ?: loadIfNeeded(sansReg, R.font.nanum_gothic_regular)?.also { sansReg = it }
+                r to (b != null)
+            }
+        }
+        paint.typeface = tf ?: when (key) {
+            "serif" -> Typeface.SERIF
+            "monospace" -> Typeface.MONOSPACE
+            else -> Typeface.SANS_SERIF
+        }
+        paint.isFakeBoldText = bold && !hasRealBold
+        paint.textSkewX = if (italic) -0.22f else 0f
     }
 }

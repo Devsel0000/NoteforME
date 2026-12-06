@@ -12,6 +12,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.AtomicFile
+import android.util.JsonWriter
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -20,6 +21,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshots.Snapshot
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.ink.brush.Brush
 import androidx.ink.brush.BrushBehavior
 import androidx.ink.brush.BrushCoat
@@ -30,22 +32,37 @@ import androidx.ink.brush.ExperimentalInkCustomBrushApi
 import androidx.ink.brush.InputToolType
 import androidx.ink.brush.SelfOverlap
 import androidx.ink.brush.StockBrushes
+import androidx.ink.brush.StockTextureBitmapStore
 import androidx.ink.rendering.android.canvas.CanvasStrokeRenderer
 import androidx.ink.strokes.MutableStrokeInputBatch
 import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
+import java.io.BufferedWriter
 import java.io.File
+import java.io.InputStream
+import java.io.OutputStream
+import java.io.OutputStreamWriter
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.zip.ZipEntry
+import java.util.zip.ZipInputStream
+import java.util.zip.ZipOutputStream
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -68,18 +85,122 @@ fun <T> frozen(block: () -> T): T {
 data class Folder(val id: String, val name: String, val parentId: String? = null)
 data class NoteMeta(val id: String, val title: String, val folderId: String?, val updated: Long, val pages: Int, val pdfId: String?, val trashed: Long = 0L) // trashed: 휴지통에 넣은 시각 (0 = 아님)
 
-// family: "pen" 필압 브러시 / "marker" 균일한 굵기(볼펜) / "hl" 형광펜.  under: 글씨 아래에 칠하기
-data class Pen(val name: String, val family: String, val color: Int, val size: Float, val under: Boolean)
+// 페이지 템플릿: 현재 페이지를 다른 노트에서도 재사용할 수 있는 양식으로 보관
+data class PageTemplate(
+    val id: String,
+    val name: String,
+    val w: Float,
+    val h: Float,
+    val bg: String,
+    val grow: Boolean = false,
+    val created: Long = System.currentTimeMillis(),
+    val isCustom: Boolean = true
+)
+
+val BUILTIN_TEMPLATES = listOf(
+    PageTemplate("builtin_lined", "유선 줄노트", 595f, 842f, "lined", isCustom = false),
+    PageTemplate("builtin_grid", "모눈종이 (Grid)", 595f, 842f, "grid", isCustom = false),
+    PageTemplate("builtin_dot", "점선 노트 (Dot)", 595f, 842f, "dots", isCustom = false),
+    PageTemplate("builtin_plain", "빈 종이 (Plain)", 595f, 842f, "plain", isCustom = false),
+    PageTemplate("builtin_cornell", "코넬 양식 (Cornell)", 595f, 842f, "lined", isCustom = false),
+    PageTemplate("builtin_planner", "체크리스트 / 플래너", 595f, 842f, "grid", isCustom = false),
+)
+
+// family: "pen" 필압 브러시 / "marker" 균일한 굵기(볼펜) / "pencil" 연필 / "hl" 형광펜.  under: 글씨 아래에 칠하기
+data class Pen(val name: String, val family: String, val color: Int, val size: Float, val under: Boolean, val smoothing: Float = 0f)
 
 val DEFAULT_PENS = listOf(
-    Pen("기본 펜", "marker", 0xFF1C1C1E.toInt(), 2f, false),
-    Pen("파란 펜", "marker", 0xFF3048C4.toInt(), 2f, false),
-    Pen("빨간 펜", "marker", 0xFFD63B2F.toInt(), 2f, false),
-    Pen("브러시", "pen", 0xFF1C1C1E.toInt(), 4f, false),
-    Pen("강조 마커", "marker", 0xFFD9772B.toInt(), 3.5f, false),
-    Pen("노랑 형광펜", "hl", 0x73FFD600.toInt(), 12f, true),
-    Pen("연두 형광펜", "hl", 0x807CE0A3.toInt(), 12f, true),
+    Pen("기본 펜", "marker", 0xFF1C1C1E.toInt(), 2f, false, 0.25f),
+    Pen("연필", "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f),
+    Pen("파란 펜", "marker", 0xFF3048C4.toInt(), 2f, false, 0.25f),
+    Pen("빨간 펜", "marker", 0xFFD63B2F.toInt(), 2f, false, 0.25f),
+    Pen("브러시", "pen", 0xFF1C1C1E.toInt(), 4f, false, 0.35f),
+    Pen("강조 마커", "marker", 0xFFD9772B.toInt(), 3.5f, false, 0.2f),
+    Pen("노랑 형광펜", "hl", 0x73FFD600.toInt(), 12f, true, 0f),
+    Pen("연두 형광펜", "hl", 0x807CE0A3.toInt(), 12f, true, 0f),
 )
+
+object InkTextures {
+    @Volatile private var store: StockTextureBitmapStore? = null
+    const val PENCIL_TEXTURE_ID = "noteforme:sketch_pencil"
+
+    /** 스케치북 연필 질감: 요철 종이(Cold-press paper) 섬유와 흑연 가루(Graphite dust)가 어우러진 고대비 심리스 텍스처 */
+    fun createPencilTexture(w: Int = 256, h: Int = 256): Bitmap {
+        val bmp = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
+        val pixels = IntArray(w * h)
+
+        // sin() 대신 정수 비트 믹싱 해시로 텍스처 생성 비용 대폭 절감
+        fun hash2d(ix: Int, iy: Int): Float {
+            var n = ix * 374761393 + iy * 668265263
+            n = (n xor (n ushr 13)) * 1274126177
+            return ((n xor (n ushr 16)) ushr 8) * (1f / 16777216f)
+        }
+
+        fun valueNoise(x: Float, y: Float, period: Int): Float {
+            val px = (x % period + period) % period
+            val py = (y % period + period) % period
+            val xi = px.toInt()
+            val yi = py.toInt()
+            val xf = px - xi
+            val yf = py - yi
+            val u = xf * xf * (3f - 2f * xf)
+            val v = yf * yf * (3f - 2f * yf)
+            val x1 = (xi + 1) % period
+            val y1 = (yi + 1) % period
+
+            val n00 = hash2d(xi, yi)
+            val n10 = hash2d(x1, yi)
+            val n01 = hash2d(xi, y1)
+            val n11 = hash2d(x1, y1)
+
+            val nx0 = n00 * (1f - u) + n10 * u
+            val nx1 = n01 * (1f - u) + n11 * u
+            return nx0 * (1f - v) + nx1 * v
+        }
+
+        for (y in 0 until h) {
+            val row = y * w
+            val y1 = y * 0.1f
+            val y2 = y * 0.25f
+            val y3 = y * 0.6f
+            for (x in 0 until w) {
+                // 3단 옥타브 (종이 결 + 섬유 요철 + 흑연 미세 입자)
+                val n1 = valueNoise(x * 0.1f, y1, 16)
+                val n2 = valueNoise(x * 0.25f, y2, 32)
+                val n3 = valueNoise(x * 0.6f, y3, 64)
+                var v = n1 * 0.45f + n2 * 0.35f + n3 * 0.20f
+                v *= kotlin.math.sqrt(v)
+                val alpha = (35 + v * 205).roundToInt().coerceIn(0, 255)
+                pixels[row + x] = (alpha shl 24) or 0x00FFFFFF
+            }
+        }
+        bmp.setPixels(pixels, 0, w, 0, 0, w, h)
+        return bmp
+    }
+
+    fun init(res: android.content.res.Resources): StockTextureBitmapStore {
+        return store ?: synchronized(this) {
+            store ?: StockTextureBitmapStore(res).also { s ->
+                runCatching {
+                    val tex = createPencilTexture()
+                    s.addTexture(PENCIL_TEXTURE_ID, tex)
+                    s.addTexture(StockBrushes.pencilUnstableBackgroundTextureId, tex)
+                }
+                store = s
+            }
+        }
+    }
+
+    fun get(res: android.content.res.Resources? = null): StockTextureBitmapStore? {
+        if (store == null && res != null) init(res)
+        return store
+    }
+
+    fun createRenderer(res: android.content.res.Resources? = null): CanvasStrokeRenderer {
+        val s = get(res)
+        return if (s != null) CanvasStrokeRenderer.create(s) else CanvasStrokeRenderer.create()
+    }
+}
 
 // 좌표 단위 = PDF 포인트(1/72인치). 가장 확대해도 0.1px 수준의 오차
 const val EPSILON = 0.05f
@@ -104,48 +225,220 @@ private val pressureBrush by lazy @SuppressLint("RestrictedApi") {
     )
 }
 
+/** 스케치북(Sketchbook) 스타일 사실적 연필 브러시
+ * - 흑연 가루가 종이 결에 묻어나는 서걱거리는 고대비 질감 (28pt 타일링)
+ * - 가벼운 필압에선 연하고 부드러운 스케치 선, 강한 필압에선 진하고 굵은 4B 흑연 선
+ * - 칼로 자른 듯한 경계선 대신 자연스럽게 흩뿌려진 연필심 외곽선 (코너 라운딩 0.85, 슬랜트 각도)
+ * - 펜을 눕히면(틸트) 연필심 측면으로 넓게 칠해지는 셰이딩 효과
+ */
+@OptIn(ExperimentalInkCustomBrushApi::class)
+private val pencilBrush by lazy @SuppressLint("RestrictedApi") {
+    BrushFamily(
+        listOf(
+            BrushCoat(
+                BrushTip(
+                    scaleX = 1f,
+                    scaleY = 1f,
+                    cornerRounding = 0.85f, // 원형 대신 살짝 모서리가 살아있는 연필심 형태 (자연스러운 외곽선)
+                    slantDegrees = 14f,     // 4B 연필심을 종이에 비스듬히 댔을 때의 각도
+                    pinch = 0.12f,
+                    rotationDegrees = 0f,
+                    behaviors = listOf(
+                        StockBrushes.predictionFadeOutBehavior,
+                        // 1) 필압 -> 굵기: 살살 그으면 가늘고(0.45배), 꾹 누르면 두껍게(1.35배)
+                        BrushBehavior(
+                            BrushBehavior.Source.NORMALIZED_PRESSURE, BrushBehavior.Target.SIZE_MULTIPLIER,
+                            sourceValueRangeStart = 0f, sourceValueRangeEnd = 0.75f,
+                            targetModifierRangeStart = 0.45f, targetModifierRangeEnd = 1.35f,
+                            responseTimeMillis = 15L,
+                            enabledToolTypes = setOf(InputToolType.STYLUS),
+                        ),
+                        // 2) 필압 -> 불투명도(Opacity): 살살 그으면 연하게(0.35배), 꾹 누르면 진하게(1.0배) -> 스케치북 연필 질감 핵심!
+                        BrushBehavior(
+                            BrushBehavior.Source.NORMALIZED_PRESSURE, BrushBehavior.Target.OPACITY_MULTIPLIER,
+                            sourceValueRangeStart = 0.05f, sourceValueRangeEnd = 0.8f,
+                            targetModifierRangeStart = 0.35f, targetModifierRangeEnd = 1.0f,
+                            responseTimeMillis = 15L,
+                            enabledToolTypes = setOf(InputToolType.STYLUS),
+                        ),
+                        // 3) 틸트(기울기) -> 굵기 확장: 펜을 눕히면 연필심 옆면으로 칠하듯 넓어짐 (Shading)
+                        BrushBehavior(
+                            BrushBehavior.Source.TILT_IN_RADIANS, BrushBehavior.Target.WIDTH_MULTIPLIER,
+                            sourceValueRangeStart = 0.4f, sourceValueRangeEnd = 1.1f,
+                            targetModifierRangeStart = 2.0f, targetModifierRangeEnd = 1.0f,
+                            responseTimeMillis = 25L,
+                            enabledToolTypes = setOf(InputToolType.STYLUS),
+                        ),
+                        // 4) 틸트(기울기) -> 불투명도: 눕혀서 넓게 칠할 때는 연하게 음영 표현
+                        BrushBehavior(
+                            BrushBehavior.Source.TILT_IN_RADIANS, BrushBehavior.Target.OPACITY_MULTIPLIER,
+                            sourceValueRangeStart = 0.4f, sourceValueRangeEnd = 1.1f,
+                            targetModifierRangeStart = 0.7f, targetModifierRangeEnd = 1.0f,
+                            responseTimeMillis = 25L,
+                            enabledToolTypes = setOf(InputToolType.STYLUS),
+                        ),
+                        // 5) 속도 -> 연필 터치감: 빠르게 스케치 선을 날리면 살짝 연해짐
+                        BrushBehavior(
+                            BrushBehavior.Source.SPEED_IN_MULTIPLES_OF_BRUSH_SIZE_PER_SECOND, BrushBehavior.Target.OPACITY_MULTIPLIER,
+                            sourceValueRangeStart = 5f, sourceValueRangeEnd = 35f,
+                            targetModifierRangeStart = 1.0f, targetModifierRangeEnd = 0.75f,
+                            responseTimeMillis = 20L,
+                        ),
+                    )
+                ),
+                BrushPaint(
+                    listOf(
+                        BrushPaint.TextureLayer.builder(InkTextures.PENCIL_TEXTURE_ID, 28f, 28f)
+                            .setSizeUnit(BrushPaint.TextureSizeUnit.STROKE_COORDINATES) // 캔버스 좌표계 28pt (종이 요철에 선명하게 드러남)
+                            .setMapping(BrushPaint.TextureMapping.TILING)
+                            .setWrapX(BrushPaint.TextureWrap.REPEAT)
+                            .setWrapY(BrushPaint.TextureWrap.REPEAT)
+                            .setBlendMode(BrushPaint.BlendMode.MODULATE)
+                            .setOpacity(1.0f)
+                            .build()
+                    )
+                )
+            )
+        ),
+        clientBrushFamilyId = "noteforme:sketch_pencil",
+    )
+}
+
+@OptIn(ExperimentalInkCustomBrushApi::class)
 fun familyOf(f: String): BrushFamily = when (f) {
     "marker" -> StockBrushes.marker()
     "hl" -> StockBrushes.highlighter(SelfOverlap.DISCARD) // 한 획 안에서 겹쳐도 진해지지 않음
+    "pencil" -> pencilBrush
     else -> pressureBrush
 }
 
 fun Pen.brush(): Brush = Brush.createWithColorIntArgb(familyOf(family), color, size, EPSILON)
 
-class Ink(val stroke: Stroke, val family: String, val under: Boolean)
+class Ink(val stroke: Stroke, val family: String, val under: Boolean) {
+    val bounds by lazy { stroke.shape.computeBoundingBox() }
+}
 
-class TextBox(x: Float, y: Float, w: Float, text: String, size: Float) {
+class TextBox(
+    x: Float, y: Float, w: Float, text: String, size: Float,
+    fontFamily: String = "sans",
+    bold: Boolean = false,
+    italic: Boolean = false
+) {
     var x by mutableFloatStateOf(x)
     var y by mutableFloatStateOf(y)
     var w by mutableFloatStateOf(w)
     var size by mutableFloatStateOf(size)
     var text by mutableStateOf(text)
+    var fontFamily by mutableStateOf(fontFamily)
+    var bold by mutableStateOf(bold)
+    var italic by mutableStateOf(italic)
     var fresh = false // 방금 만들어서 아직 되돌리기 기록 전
 }
 
-class PageImage(val file: String, x: Float, y: Float, w: Float, h: Float) {
+class PageImage(file: String, x: Float, y: Float, w: Float, h: Float, rot: Float = 0f) {
+    var file by mutableStateOf(file)
     var x by mutableFloatStateOf(x)
     var y by mutableFloatStateOf(y)
     var w by mutableFloatStateOf(w)
     var h by mutableFloatStateOf(h)
+    var rot by mutableFloatStateOf(rot)
 }
 
 /** 이미지 파일 → 비트맵 (용량 기준 캐시). ponytail: 노트를 지워도 이미지 파일은 안 지움. 용량이 문제되면 정리 */
 object Pics {
     lateinit var dir: File
     private val cache = object : LruCache<String, Bitmap>(48 * 1024 * 1024) { override fun sizeOf(k: String, v: Bitmap) = v.byteCount }
-    fun get(name: String): Bitmap? = cache.get(name) ?: BitmapFactory.decodeFile(File(dir, name).path)?.also { cache.put(name, it) }
+    private val inFlight = java.util.Collections.synchronizedSet(HashSet<String>())
+
+    fun getCached(name: String): Bitmap? = cache.get(name)?.takeUnless { it.isRecycled }
+
+    fun get(name: String): Bitmap? = getCached(name) ?: decodeAndPut(name)
+
+    private fun decodeAndPut(name: String): Bitmap? {
+        val file = File(dir, name)
+        if (!file.exists()) return null
+        return BitmapFactory.decodeFile(file.path)?.also { cache.put(name, it) }
+    }
+
+    /** 이미 캐시에 없고 아직 디코딩 중이 아닌 경우 true 반환 후 백그라운드 디코딩 진행 */
+    fun tryBeginAsyncLoad(name: String): Boolean = getCached(name) == null && inFlight.add(name)
+
+    fun finishAsyncLoad(name: String): Bitmap? = try {
+        getCached(name) ?: decodeAndPut(name)
+    } finally {
+        inFlight.remove(name)
+    }
+
+    fun put(name: String, bmp: Bitmap) { cache.put(name, bmp) }
+    fun evict(name: String) { cache.remove(name) }
 }
 
 // bg: "plain" 무지 / "lined" 줄 / "grid" 모눈 / "dots" 점. PDF 페이지는 무시
-class Page(val w: Float, h: Float, val pdfPage: Int, bg: String = "plain") {
+data class Tape(
+    var x: Float,
+    var y: Float,
+    var w: Float,
+    var h: Float,
+    var color: Int = 0xFFFDE68A.toInt(),
+    var filled: Boolean = true,
+    val pts: MutableList<Float> = mutableListOf()
+) {
+    val id = System.nanoTime() + (Math.random() * 1000).toLong()
+    var revealed: Boolean
+        get() = !filled
+        set(value) { filled = !value }
+
+    private var cachedSize = -1
+    private var cachedPath: android.graphics.Path? = null
+    private var cachedOutline: android.graphics.Path? = null
+
+    fun ensureRenderPaths(brushPaint: android.graphics.Paint): Pair<android.graphics.Path, android.graphics.Path> {
+        val curSize = pts.size
+        val sp = cachedPath
+        val op = cachedOutline
+        if (cachedSize == curSize && sp != null && op != null) {
+            return sp to op
+        }
+        val path = android.graphics.Path()
+        if (curSize >= 2) {
+            path.moveTo(pts[0], pts[1])
+            for (i in 2 until curSize step 2) {
+                path.lineTo(pts[i], pts[i + 1])
+            }
+        }
+        val outline = android.graphics.Path()
+        brushPaint.strokeWidth = 24f
+        brushPaint.getFillPath(path, outline)
+        cachedPath = path
+        cachedOutline = outline
+        cachedSize = curSize
+        return path to outline
+    }
+
+    fun containsPoint(px: Float, py: Float): Boolean {
+        if (pts.isEmpty()) {
+            return px in (x - 8f)..(x + w + 8f) && py in (y - 8f)..(y + h + 8f)
+        }
+        val r2 = 28f * 28f
+        for (i in 0 until pts.size step 2) {
+            val dx = px - pts[i]
+            val dy = py - pts[i + 1]
+            if (dx * dx + dy * dy <= r2) return true
+        }
+        return false
+    }
+}
+
+class Page(w: Float, h: Float, val pdfPage: Int, bg: String = "plain") {
     val id = uid() // 화면 목록 키 (저장 안 함)
+    var w by mutableFloatStateOf(w)
     var h by mutableFloatStateOf(h) // 무한 스크롤 페이지는 쓰는 만큼 늘어남
     var grow by mutableStateOf(false)
     var mark by mutableStateOf(false) // 북마크
     val inks = mutableStateListOf<Ink>()
     val images = mutableStateListOf<PageImage>()
     val texts = mutableStateListOf<TextBox>()
+    val tapes = mutableStateListOf<Tape>()
     var bg by mutableStateOf(bg)
 }
 
@@ -171,16 +464,30 @@ private fun Ink.points(): List<Pt> {
 
 /** 입력점으로 획을 다시 만듦 (획 메시는 불변이라 고칠 수 없음) */
 private fun Ink.rebuild(run: List<Pt>, brush: Brush = stroke.brush): Ink {
+    if (run.isEmpty()) return this
     val b = MutableStrokeInputBatch()
     val tool = stroke.inputs.getToolType()
     val t0 = run[0].t
     var last: Pt? = null
+    var lastT = 0L
     for (q in run) {
         if (last != null && last.x == q.x && last.y == q.y) continue // 같은 자리 점은 라이브러리가 거부
         last = q
-        b.add(tool, q.x, q.y, q.t - t0, pressure = q.p, tiltRadians = q.tilt, orientationRadians = q.o)
+        val t = maxOf(lastT, q.t - t0)
+        lastT = t
+        b.add(
+            tool, q.x, q.y, t,
+            pressure = if (q.p < 0f) StrokeInput.NO_PRESSURE else q.p,
+            tiltRadians = if (q.tilt < 0f) StrokeInput.NO_TILT else q.tilt,
+            orientationRadians = if (q.o < 0f) StrokeInput.NO_ORIENTATION else q.o
+        )
     }
-    return Ink(Stroke(brush, b), family, under)
+    if (b.size == 0) return this
+    return try {
+        Ink(Stroke(brush, b), family, under)
+    } catch (e: Exception) {
+        this
+    }
 }
 
 /** 올가미로 옮기거나 키운 획 */
@@ -231,6 +538,79 @@ fun Ink.cut(cx: Float, cy: Float, r: Float): List<Ink>? {
 }
 
 /** 직선이나 타원에 가까운 획이면 반듯한 도형으로. 아니면 null. ponytail: 직선/타원만 (사각형·화살표는 필요하면 추가) */
+
+/** 손떨림 방지(스무딩): 가중 가우시안 평활화로 점 간의 미세한 지터/떨림을 제거 */
+fun Ink.smoothed(level: Float): Ink {
+    if (level <= 0.02f) return this
+    val pt = points()
+    if (pt.size < 3) return this
+    val passes = when {
+        level > 0.7f -> 3
+        level > 0.35f -> 2
+        else -> 1
+    }
+    val weight = (level * 0.6f).coerceIn(0.1f, 0.5f)
+    var cur = pt
+    repeat(passes) {
+        val next = ArrayList<Pt>(cur.size)
+        next.add(cur[0])
+        for (i in 1 until cur.size - 1) {
+            val p0 = cur[i - 1]
+            val p1 = cur[i]
+            val p2 = cur[i + 1]
+            val nx = (1f - weight) * p1.x + weight * (p0.x + p2.x) * 0.5f
+            val ny = (1f - weight) * p1.y + weight * (p0.y + p2.y) * 0.5f
+            next.add(Pt(nx, ny, p1.t, p1.p, p1.tilt, p1.o))
+        }
+        next.add(cur.last())
+        cur = next
+    }
+    return rebuild(cur)
+}
+
+fun Ink.snappedToRuler(
+    cx: Float, cy: Float,
+    angleDeg: Float,
+    rulerW: Float,
+    rulerH: Float,
+    pageToScreen: (Float, Float) -> Pair<Float, Float>,
+    screenToPage: (Float, Float) -> Pair<Float, Float>
+): Ink? {
+    val pt = points()
+    if (pt.size < 4) return null
+    val rad = Math.toRadians(angleDeg.toDouble())
+    val uX = Math.cos(rad).toFloat()
+    val uY = Math.sin(rad).toFloat()
+    val nX = -Math.sin(rad).toFloat()
+    val nY = Math.cos(rad).toFloat()
+    val halfH = rulerH / 2f
+    val halfW = rulerW / 2f
+    val screenPts = pt.map { pageToScreen(it.x, it.y) }
+    val topCenterX = cx - halfH * nX
+    val topCenterY = cy - halfH * nY
+    val botCenterX = cx + halfH * nX
+    val botCenterY = cy + halfH * nY
+    val distsTop = screenPts.map { (it.first - topCenterX) * nX + (it.second - topCenterY) * nY }
+    val distsBot = screenPts.map { (it.first - botCenterX) * nX + (it.second - botCenterY) * nY }
+    val avgDistTop = distsTop.map { Math.abs(it) }.average()
+    val avgDistBot = distsBot.map { Math.abs(it) }.average()
+    val snapToTop = avgDistTop < 45.0
+    val snapToBot = avgDistBot < 45.0
+    if (!snapToTop && !snapToBot) return null
+    val edgeCenterX = if (snapToTop) topCenterX else botCenterX
+    val edgeCenterY = if (snapToTop) topCenterY else botCenterY
+    val newPts = pt.mapIndexed { idx, p ->
+        val sp = screenPts[idx]
+        val sc = (sp.first - cx) * uX + (sp.second - cy) * uY
+        val clampedS = sc.coerceIn(-halfW - 30f, halfW + 30f)
+        val projScreenX = edgeCenterX + clampedS * uX
+        val projScreenY = edgeCenterY + clampedS * uY
+        val pg = screenToPage(projScreenX, projScreenY)
+        Pt(pg.first, pg.second, p.t, p.p, p.tilt, p.o)
+    }
+    return rebuild(newPts)
+}
+
 fun Ink.snapped(): Ink? {
     val pt = points()
     if (pt.size < 4) return null
@@ -253,29 +633,66 @@ fun Ink.snapped(): Ink? {
 }
 
 private fun JSONArray.objs() = (0 until length()).map { getJSONObject(it) }
-private fun r2(v: Float) = (v * 100).roundToInt() / 100.0
+private fun r2(v: Float): Double = if (v.isFinite()) (v.toDouble() * 100.0).roundToLong() / 100.0 else 0.0
 
-private fun write(f: AtomicFile, o: JSONObject) {
-    val s = f.startWrite()
-    try {
-        s.write(o.toString().toByteArray())
-        f.finishWrite(s) // 다 쓴 뒤에 교체 → 쓰다가 앱이 죽어도 이전 파일이 남음
-    } catch (e: Exception) {
-        f.failWrite(s)
-        throw e
-    }
+/** 비동기 저장 시 UI 스레드에서 안전하게 스냅샷 떠 두는 불변 페이지 사본 */
+class PageSnapshot(
+    val w: Float,
+    val h: Float,
+    val pdfPage: Int,
+    val bg: String,
+    val grow: Boolean,
+    val mark: Boolean,
+    val inks: List<Ink>,
+    val images: List<PageImageSnapshot>,
+    val texts: List<TextBoxSnapshot>,
+    val tapes: List<TapeSnapshot>,
+)
+class PageImageSnapshot(val file: String, val x: Float, val y: Float, val w: Float, val h: Float, val rot: Float)
+class TextBoxSnapshot(val x: Float, val y: Float, val w: Float, val text: String, val size: Float, val fontFamily: String, val bold: Boolean, val italic: Boolean)
+class TapeSnapshot(val x: Float, val y: Float, val w: Float, val h: Float, val color: Int, val filled: Boolean, val pts: FloatArray)
+
+fun snapshotPages(pages: List<Page>): List<PageSnapshot> = pages.map { p ->
+    PageSnapshot(
+        w = p.w, h = p.h, pdfPage = p.pdfPage, bg = p.bg, grow = p.grow, mark = p.mark,
+        inks = p.inks.toList(),
+        images = p.images.map { PageImageSnapshot(it.file, it.x, it.y, it.w, it.h, it.rot) },
+        texts = p.texts.mapNotNull { if (it.text.isNotBlank()) TextBoxSnapshot(it.x, it.y, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic) else null },
+        tapes = p.tapes.map { TapeSnapshot(it.x, it.y, it.w, it.h, it.color, it.filled, it.pts.toFloatArray()) }
+    )
 }
 
-class Store(dir: File) {
+class Store(val dir: File, val resources: android.content.res.Resources? = null) {
     val folders = mutableStateListOf<Folder>()
     val notes = mutableStateListOf<NoteMeta>()
     val pens = mutableStateListOf<Pen>()
     val pdfDir = File(dir, "pdfs").apply { mkdirs() }
-    private val imgDir = File(dir, "images").apply { mkdirs() }
+    val imgDir = File(dir, "images").apply { mkdirs() }
     private val notesDir = File(dir, "notes").apply { mkdirs() }
     private val thumbDir = File(dir, "thumbs").apply { mkdirs() }
+    val templateDir = File(dir, "templates").apply { mkdirs() }
+    val templateImgDir = File(dir, "template_images").apply { mkdirs() }
+    val templateThumbDir = File(dir, "template_thumbs").apply { mkdirs() }
     fun thumbFile(id: String) = File(thumbDir, "$id.png")
+    fun templateFile(id: String) = File(templateDir, "$id.json")
+    fun templateThumbFile(id: String) = File(templateThumbDir, "$id.png")
     var thumbTick by mutableIntStateOf(0) // 썸네일이 새로 써질 때마다 +1 → 카드가 다시 읽음
+    var templateTick by mutableIntStateOf(0)
+    val templates = mutableStateListOf<PageTemplate>()
+
+    // 라이브러리 카드 썸네일 인메모리 캐시 (스크롤 시 디스크 재디코딩 제거, 최대 16MB 제한)
+    val noteThumbCache = object : LruCache<String, Pair<Bitmap, ImageBitmap>>(16 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Pair<Bitmap, ImageBitmap>) = value.first.byteCount
+    }
+
+    // 백그라운드 직렬 저장 큐: 메인 스레드 블로킹 없이 순서대로 디스크 기록 보장
+    private val ioSaveDispatcher = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val ioSaveScope = CoroutineScope(SupervisorJob() + ioSaveDispatcher)
+    private val indexLock = Any()
+
+    fun evictThumbCache(id: String) {
+        synchronized(noteThumbCache) { noteThumbCache.remove(id) }
+    }
 
     /** 첫 페이지(PDF + 필기 + 글상자)를 가로 360px PNG로. 백그라운드 스레드에서 호출 */
     fun writeThumb(meta: NoteMeta, page: Page) = synchronized(thumbDir) { // PDF 렌더러를 동시에 여럿 쓰면 실패
@@ -290,7 +707,7 @@ class Store(dir: File) {
         }
         val c = Canvas(bmp)
         c.concat(m)
-        val renderer = CanvasStrokeRenderer.create()
+        val renderer = InkTextures.createRenderer(resources)
         frozen {
             drawPaper(c, page)
             drawImages(c, page)
@@ -305,6 +722,7 @@ class Store(dir: File) {
         } catch (e: Exception) {
             f.failWrite(out)
         }
+        evictThumbCache(meta.id)
         bmp.recycle()
     }
     private val index = AtomicFile(File(dir, "index.json"))
@@ -312,22 +730,18 @@ class Store(dir: File) {
 
     init {
         Pics.dir = imgDir
-        if (index.baseFile.exists()) {
-            val o = JSONObject(index.readFully().decodeToString())
-            o.getJSONArray("folders").objs().forEach { folders += Folder(it.getString("id"), it.getString("name"), it.optString("parentId").ifEmpty { null }) }
-            o.getJSONArray("notes").objs().forEach {
-                notes += NoteMeta(
-                    it.getString("id"), it.getString("title"), it.optString("folderId").ifEmpty { null },
-                    it.getLong("updated"), it.getInt("pages"), it.optString("pdfId").ifEmpty { null }, it.optLong("trashed"),
-                )
-            }
-            o.getJSONArray("pens").objs().forEach {
-                pens += Pen(it.getString("name"), it.getString("family"), it.getInt("color"), it.getDouble("size").toFloat(), it.getBoolean("under"))
-            }
+        readIndex()?.let { (f, n, p) -> folders += f; notes += n; pens += p }
+        if (pens.isEmpty()) {
+            pens += DEFAULT_PENS
+        } else if (pens.none { it.family == "pencil" }) {
+            pens.add(1, Pen("연필", "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f))
         }
-        if (pens.isEmpty()) pens += DEFAULT_PENS
         val now = System.currentTimeMillis()
         notes.filter { it.trashed > 0 && now - it.trashed > TRASH_DAYS * DAY }.forEach(::delete) // 30일 지난 휴지통
+        if (notes.isEmpty() && !index.baseFile.exists()) {
+            createWelcomeNote()
+        }
+        loadTemplates()
     }
 
     val live get() = notes.filter { it.trashed == 0L }
@@ -335,20 +749,119 @@ class Store(dir: File) {
 
     fun trash(meta: NoteMeta) = update(meta.copy(trashed = System.currentTimeMillis()))
     fun restore(meta: NoteMeta) = update(meta.copy(trashed = 0L, folderId = meta.folderId?.takeIf { f -> folders.any { it.id == f } }))
-    fun emptyTrash() = trashedNotes.forEach(::delete)
+    fun emptyTrash() {
+        trashedNotes.forEach(::delete)
+        cleanupOrphanImages()
+    }
 
-    fun saveIndex() = write(
-        index, JSONObject()
-            .put("folders", JSONArray(folders.map { JSONObject().put("id", it.id).put("name", it.name).put("parentId", it.parentId) }))
-            .put("notes", JSONArray(notes.map {
-                JSONObject().put("id", it.id).put("title", it.title).put("folderId", it.folderId)
-                    .put("updated", it.updated).put("pages", it.pages).put("pdfId", it.pdfId).put("trashed", it.trashed)
-            }))
-            .put("pens", JSONArray(pens.map {
-                JSONObject().put("name", it.name).put("family", it.family).put("color", it.color)
-                    .put("size", it.size.toDouble()).put("under", it.under)
-            }))
-    )
+    fun cleanupOrphanImages() {
+        runCatching {
+            val noteFiles = notesDir.listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
+            val usedImgs = mutableSetOf<String>()
+            for (nf in noteFiles) {
+                runCatching {
+                    val oj = JSONObject(nf.readText())
+                    val op = oj.optJSONArray("pages") ?: JSONArray()
+                    for (i in 0 until op.length()) {
+                        val p = op.optJSONObject(i) ?: continue
+                        val ims = p.optJSONArray("images") ?: continue
+                        for (j in 0 until ims.length()) {
+                            val name = ims.optJSONObject(j)?.optString("f")
+                            if (!name.isNullOrEmpty()) usedImgs += name
+                        }
+                    }
+                }
+            }
+            imgDir.listFiles()?.forEach { file ->
+                if (file.name !in usedImgs) {
+                    file.delete()
+                    Pics.evict(file.name)
+                }
+            }
+        }
+    }
+
+    /** index.json → (폴더, 노트, 펜). 없거나 깨졌으면 null. 깨진 파일은 index.broken.json으로 남겨 둠 (다음 저장이 덮어쓰므로) */
+    private fun readIndex(): Triple<List<Folder>, List<NoteMeta>, List<Pen>>? {
+        if (!index.baseFile.exists()) return null
+        return runCatching {
+            val o = JSONObject(index.readFully().decodeToString())
+            Triple(
+                o.getJSONArray("folders").objs().map { Folder(it.getString("id"), it.getString("name"), it.optString("parentId").ifEmpty { null }) },
+                o.getJSONArray("notes").objs().map {
+                    NoteMeta(
+                        it.getString("id"), it.getString("title"), it.optString("folderId").ifEmpty { null },
+                        it.getLong("updated"), it.getInt("pages"), it.optString("pdfId").ifEmpty { null }, it.optLong("trashed"),
+                    )
+                },
+                (o.optJSONArray("pens")?.objs() ?: emptyList()).map {
+                    Pen(it.getString("name"), it.getString("family"), it.getInt("color"), it.getDouble("size").toFloat(), it.getBoolean("under"), it.optDouble("smoothing", 0.0).toFloat())
+                },
+            )
+        }.onFailure { e ->
+            Log.e("NoteforME", "index.json 읽기 실패", e)
+            runCatching { index.baseFile.copyTo(File(dir, "index.broken.json"), overwrite = true) }
+        }.getOrNull()
+    }
+
+    /** 모든 index 쓰기는 직렬 큐 한 줄로: 먼저 뜬 스냅샷이 나중 것을 덮어쓰지 않게 (스냅샷은 메인 스레드에서 뜸) */
+    fun saveIndex() {
+        val fSnap = folders.toList()
+        val nSnap = notes.toList()
+        val pSnap = pens.toList()
+        ioSaveScope.launch {
+            runCatching { writeIndexSnapshot(fSnap, nSnap, pSnap) }
+        }
+    }
+
+    private fun writeIndexSnapshot(foldersSnap: List<Folder>, notesSnap: List<NoteMeta>, pensSnap: List<Pen>) = synchronized(indexLock) {
+        val f = index
+        val s = f.startWrite()
+        try {
+            JsonWriter(BufferedWriter(OutputStreamWriter(s, Charsets.UTF_8))).use { w ->
+                w.beginObject()
+                w.name("folders").beginArray()
+                for (fd in foldersSnap) {
+                    w.beginObject()
+                    w.name("id").value(fd.id)
+                    w.name("name").value(fd.name)
+                    if (fd.parentId != null) w.name("parentId").value(fd.parentId)
+                    w.endObject()
+                }
+                w.endArray()
+                w.name("notes").beginArray()
+                for (n in notesSnap) {
+                    w.beginObject()
+                    w.name("id").value(n.id)
+                    w.name("title").value(n.title)
+                    if (n.folderId != null) w.name("folderId").value(n.folderId)
+                    w.name("updated").value(n.updated)
+                    w.name("pages").value(n.pages)
+                    if (n.pdfId != null) w.name("pdfId").value(n.pdfId)
+                    w.name("trashed").value(n.trashed)
+                    w.endObject()
+                }
+                w.endArray()
+                w.name("pens").beginArray()
+                for (p in pensSnap) {
+                    w.beginObject()
+                    w.name("name").value(p.name)
+                    w.name("family").value(p.family)
+                    w.name("color").value(p.color)
+                    w.name("size").value(p.size.toDouble())
+                    w.name("under").value(p.under)
+                    w.name("smoothing").value(p.smoothing.toDouble())
+                    w.endObject()
+                }
+                w.endArray()
+                w.endObject()
+            }
+            f.finishWrite(s)
+        } catch (e: Exception) {
+            f.failWrite(s)
+            throw e
+        }
+    }
 
     fun update(meta: NoteMeta) {
         val i = notes.indexOfFirst { it.id == meta.id }
@@ -365,6 +878,168 @@ class Store(dir: File) {
     }
 
     fun newNote(folderId: String?) = create("새 노트", folderId, null, listOf(Page(595f, 842f, -1, "lined")))
+
+    /** 앱 첫 실행 시 자동 생성되는 인터랙티브 시작 가이드북 */
+    fun createWelcomeNote(): NoteMeta {
+        val p1 = Page(595f, 842f, -1, "lined").apply {
+            texts += TextBox(40f, 60f, 515f, "Note for ME에 오신 것을 환영합니다! ✨", 22f, bold = true)
+            texts += TextBox(40f, 105f, 515f, "가장 빠르고 부드러운 필기 경험을 위해 만들어진 개인용 노트 앱입니다.\n종이 위를 연필로 슥슥 그어보세요.\n힘을 빼면 부드러운 스케치 선이, 꾹 누르면 진한 흑연 선이 나타납니다.\n펜을 눕히면(틸트) 넓은 흑연심으로 명암(Shading)을 칠할 수 있습니다.", 14f)
+            texts += TextBox(40f, 225f, 515f, "👇 아래 빈 공간에 자유롭게 연필과 브러시를 테스트해보세요!", 13f, italic = true)
+        }
+        val p2 = Page(595f, 842f, -1, "grid").apply {
+            texts += TextBox(40f, 60f, 515f, "손끝으로 경험하는 핵심 제스처 ⚡", 20f, bold = true)
+            texts += TextBox(40f, 105f, 515f, "1. 끝에서 멈추면 직선/도형 스냅 (QuickShape)\n   선이나 원을 긋고 끝점에서 0.5초 펜을 대고 있으면\n   자석처럼 반듯한 직선과 완벽한 도형으로 스냅됩니다.\n\n2. 두 손가락 탭으로 실행 취소 (Undo)\n   화면을 두 손가락으로 톡 탭하면 바로 이전 필기가 취소됩니다.\n   상단 바의 버튼까지 손을 뻗을 필요가 없습니다.\n\n3. 펜 버튼 지우개 전환\n   S펜이나 스타일러스 측면 버튼을 누른 채 그으면\n   누르고 있는 동안 즉시 지우개로 전환됩니다.", 14f)
+            texts += TextBox(40f, 320f, 515f, "👇 모눈종이 위에 사각형이나 동그라미를 그리고 0.5초 멈춰보세요!", 13f, italic = true)
+        }
+        val p3 = Page(595f, 842f, -1, "plain").apply {
+            texts += TextBox(40f, 60f, 515f, "도구 바 도킹 & 완벽한 자유도 🎨", 20f, bold = true)
+            texts += TextBox(40f, 105f, 515f, "• 도구 모음의 손잡이(⠿)를 끌어 화면 가장자리로 던져보세요.\n  상단, 하단, 좌우 측면으로 자유롭게 착! 도킹됩니다.\n  (상/하단 도킹 시 빠른 색상 선택 팔레트가 함께 열립니다)\n\n• 상단 바의 [야간 모드] 스위치를 켜보세요.\n  어두운 환경에서 PDF와 흰 종이를 눈이 편안한 흑백 반전 톤으로 보여줍니다.\n\n• 상단 검색(🔍) 버튼을 눌러 문서 내 단어나 페이지로 즉시 점프해보세요.\n\n이제 상단 뒤로가기(←)를 눌러 나만의 새 노트를 만들어보세요!", 14f)
+        }
+        val meta = create("시작 가이드 (환영합니다!)", null, null, listOf(p1, p2, p3))
+        runCatching { writeThumb(meta, p1) }
+        thumbTick++
+        return meta
+    }
+
+    /** 전체 데이터(인덱스, 모든 노트, PDF, 첨부 이미지, 썸네일)를 단일 ZIP 파일로 내보내기 */
+    fun exportBackup(out: OutputStream) = synchronized(this) {
+        ZipOutputStream(out.buffered()).use { zos ->
+            // 1. index.json
+            if (index.baseFile.exists()) {
+                zos.putNextEntry(ZipEntry("index.json"))
+                index.baseFile.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 2. notes 디렉토리
+            notesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("notes/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 3. pdfs 디렉토리
+            pdfDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("pdfs/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 4. images 디렉토리
+            imgDir.listFiles()?.filter { it.isFile }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("images/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 5. thumbs 디렉토리
+            thumbDir.listFiles()?.filter { it.isFile && it.name.endsWith(".png") }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("thumbs/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 6. templates 디렉토리
+            templateDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("templates/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 7. template_images 디렉토리
+            templateImgDir.listFiles()?.filter { it.isFile }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("template_images/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            // 8. template_thumbs 디렉토리
+            templateThumbDir.listFiles()?.filter { it.isFile && it.name.endsWith(".png") }?.forEach { f ->
+                zos.putNextEntry(ZipEntry("template_thumbs/${f.name}"))
+                f.inputStream().use { it.copyTo(zos) }
+                zos.closeEntry()
+            }
+            zos.finish()
+        }
+    }
+
+    /**
+     * ZIP 백업으로 전체 복원. 임시 폴더에 다 푼 뒤 index.json이 멀쩡할 때만 덮어씀 → 잘린 파일, 다른 ZIP이면 기존 데이터 그대로.
+     * 저장 큐에서 실행: 대기 중이던 저장이 복원본을 덮어쓰지 않게
+     */
+    suspend fun importBackup(inStream: InputStream): Int {
+        val count = withContext(ioSaveDispatcher) {
+            val stage = File(dir, "restore_tmp").apply { deleteRecursively(); mkdirs() }
+            try {
+                val root = stage.canonicalPath + File.separator
+                var n = 0
+                ZipInputStream(inStream.buffered()).use { zis ->
+                    while (true) {
+                        val e = zis.nextEntry ?: break
+                        val t = File(stage, e.name)
+                        if (!t.canonicalPath.startsWith(root)) continue // ../로 앱 폴더 밖에 쓰려는 항목
+                        if (e.isDirectory) { t.mkdirs(); continue }
+                        t.parentFile?.mkdirs()
+                        t.outputStream().use { zis.copyTo(it) }
+                        if (e.name.startsWith("notes/") && e.name.endsWith(".json")) n++
+                    }
+                }
+                val idx = File(stage, "index.json")
+                require(idx.exists() && runCatching { JSONObject(idx.readText()).getJSONArray("notes") }.isSuccess) {
+                    "NoteforME 백업 파일이 아니거나 손상되었습니다"
+                }
+                fun place(f: File) {
+                    val target = File(dir, f.relativeTo(stage).path)
+                    target.parentFile?.mkdirs()
+                    check(f.renameTo(target)) { "복원 파일을 옮기지 못했습니다: ${target.name}" }
+                }
+                stage.walkBottomUp().filter { it.isFile && it != idx }.forEach(::place)
+                place(idx) // 목록은 마지막에: 중간에 실패해도 이전 목록이 가리키는 파일은 그대로
+                n
+            } finally {
+                stage.deleteRecursively()
+            }
+        }
+        withContext(Dispatchers.Main) { // 화면이 읽는 목록은 메인 스레드에서 바꿈
+            reloadIndex()
+            loadTemplates()
+            synchronized(noteThumbCache) { noteThumbCache.evictAll() }
+            thumbTick++
+            templateTick++
+        }
+        return count
+    }
+
+    private fun reloadIndex() {
+        val (f, n, p) = readIndex() ?: return
+        folders.clear(); folders += f
+        notes.clear(); notes += n
+        if (p.isNotEmpty()) { pens.clear(); pens += p }
+    }
+
+    suspend fun importDocument(resolver: ContentResolver, uri: Uri, fileName: String, folderId: String?): NoteMeta {
+        val mime = resolver.getType(uri)?.lowercase() ?: ""
+        val lower = fileName.lowercase()
+        val isPdf = lower.endsWith(".pdf") || mime == "application/pdf"
+        if (isPdf) {
+            val title = fileName.substringBeforeLast(".").ifEmpty { "PDF" }
+            return importPdf(resolver, uri, title, folderId)
+        }
+        val pdfId = uid()
+        val tempPdf = File(pdfDir, "$pdfId.pdf")
+        val success = withContext(Dispatchers.IO) {
+            tempPdf.outputStream().use { out ->
+                DocumentConverter.convertToPdf(resolver, uri, fileName, out)
+            }
+        }
+        if (!success) {
+            tempPdf.delete()
+            throw IllegalArgumentException("지원하지 않는 문서 형식이거나 변환에 실패했습니다: $fileName")
+        }
+        val pages = withContext(Dispatchers.IO) {
+            PdfRenderer(ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
+                (0 until r.pageCount).map { i -> r.openPage(i).use { Page(it.width.toFloat(), it.height.toFloat(), i) } }
+            }
+        }
+        val noteTitle = fileName.substringBeforeLast(".").ifEmpty { "문서" }
+        val meta = create(noteTitle, folderId, pdfId, pages)
+        withContext(Dispatchers.IO) { writeThumb(meta, pages[0]) }
+        thumbTick++
+        return meta
+    }
 
     suspend fun importPdf(resolver: ContentResolver, uri: Uri, title: String, folderId: String?): NoteMeta {
         val pdfId = uid()
@@ -389,13 +1064,14 @@ class Store(dir: File) {
 
     /** 사진을 줄여서(긴 변 1600px) 보관하고 (파일명, 가로, 세로) 반환. 카메라 사진의 회전 정보도 반영 */
     suspend fun importImage(resolver: ContentResolver, uri: Uri): Triple<String, Int, Int> = withContext(Dispatchers.IO) {
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() } ?: error("이미지를 읽을 수 없음")
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, bounds) }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
         var sample = 1
         while (max(bounds.outWidth, bounds.outHeight) / sample > 3200) sample *= 2
-        var bmp = resolver.openInputStream(uri)!!.use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sample }) }
-            ?: error("이미지를 읽을 수 없음")
-        val rot = resolver.openInputStream(uri)!!.use {
+        var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
+            ?: error("이미지를 디코딩할 수 없음")
+        val rot = java.io.ByteArrayInputStream(bytes).use {
             when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
         }
         val k = min(1f, 1600f / max(bmp.width, bmp.height))
@@ -404,6 +1080,7 @@ class Store(dir: File) {
         val png = bmp.hasAlpha()
         val name = uid() + if (png) ".png" else ".jpg"
         File(imgDir, name).outputStream().use { bmp.compress(if (png) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 90, it) }
+        Pics.put(name, bmp)
         Triple(name, bmp.width, bmp.height)
     }
 
@@ -423,6 +1100,47 @@ class Store(dir: File) {
     }
 
     fun delete(meta: NoteMeta) {
+        runCatching {
+            val f = noteFile(meta.id).baseFile
+            if (f.exists()) {
+                val json = JSONObject(f.readText())
+                val pArr = json.optJSONArray("pages") ?: JSONArray()
+                val imgs = mutableSetOf<String>()
+                for (i in 0 until pArr.length()) {
+                    val p = pArr.optJSONObject(i) ?: continue
+                    val imArr = p.optJSONArray("images") ?: continue
+                    for (j in 0 until imArr.length()) {
+                        val name = imArr.optJSONObject(j)?.optString("f")
+                        if (!name.isNullOrEmpty()) imgs += name
+                    }
+                }
+                if (imgs.isNotEmpty()) {
+                    val otherNotes = notesDir.listFiles()?.filter { it.name != "${meta.id}.json" && it.name.endsWith(".json") } ?: emptyList()
+                    val otherImgs = mutableSetOf<String>()
+                    for (nf in otherNotes) {
+                        runCatching {
+                            val oj = JSONObject(nf.readText())
+                            val op = oj.optJSONArray("pages") ?: JSONArray()
+                            for (i in 0 until op.length()) {
+                                val p = op.optJSONObject(i) ?: continue
+                                val ims = p.optJSONArray("images") ?: continue
+                                for (j in 0 until ims.length()) {
+                                    val name = ims.optJSONObject(j)?.optString("f")
+                                    if (!name.isNullOrEmpty()) otherImgs += name
+                                }
+                            }
+                        }
+                    }
+                    for (img in imgs) {
+                        if (img !in otherImgs) {
+                            File(imgDir, img).delete()
+                            Pics.evict(img)
+                        }
+                    }
+                }
+            }
+        }
+        evictThumbCache(meta.id)
         thumbFile(meta.id).delete()
         noteFile(meta.id).delete()
         meta.pdfId?.let { File(pdfDir, "$it.pdf").delete() }
@@ -440,9 +1158,12 @@ class Store(dir: File) {
 
     fun children(parentId: String?) = folders.filter { it.parentId == parentId } // 목록 순서 = 화면 순서
 
-    /** 트리 순서로 펼친 폴더 목록 (폴더, 깊이) */
-    fun tree(parentId: String? = null, depth: Int = 0): List<Pair<Folder, Int>> =
-        children(parentId).flatMap { listOf(it to depth) + tree(it.id, depth + 1) }
+    /** 트리 순서로 펼친 폴더 목록 (폴더, 깊이). collapsed에 있는 폴더의 하위는 숨김 */
+    fun tree(parentId: String? = null, depth: Int = 0, collapsed: Set<String> = emptySet()): List<Pair<Folder, Int>> =
+        children(parentId).flatMap { f ->
+            val sub = if (f.id in collapsed) emptyList() else tree(f.id, depth + 1, collapsed)
+            listOf(f to depth) + sub
+        }
 
     fun path(id: String?): String =
         generateSequence(folders.find { it.id == id }) { f -> folders.find { it.id == f.parentId } }
@@ -463,8 +1184,10 @@ class Store(dir: File) {
         saveIndex()
     }
 
-    fun loadNote(meta: NoteMeta): List<Page> =
-        JSONObject(noteFile(meta.id).readFully().decodeToString()).getJSONArray("pages").objs().map { p ->
+    fun loadNote(meta: NoteMeta): List<Page> = runCatching {
+        val f = noteFile(meta.id)
+        if (!f.baseFile.exists()) error("Note file does not exist")
+        JSONObject(f.readFully().decodeToString()).getJSONArray("pages").objs().map { p ->
             Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.getInt("pdfPage"), p.optString("bg", "plain")).apply {
                 grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
                 p.getJSONArray("inks").objs().forEach {
@@ -472,28 +1195,195 @@ class Store(dir: File) {
                     try { inks += inkFromJson(it) } catch (e: Exception) { Log.w("NoteforME", "획 불러오기 실패", e) }
                 }
                 p.optJSONArray("images")?.objs()?.forEach {
-                    images += PageImage(it.getString("f"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat())
+                    images += PageImage(it.getString("f"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optDouble("rot", 0.0).toFloat())
                 }
                 p.getJSONArray("texts").objs().forEach {
                     texts += TextBox(
                         it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(),
                         it.getString("text"), it.getDouble("size").toFloat(),
+                        it.optString("font", "sans"),
+                        it.optBoolean("bold", false),
+                        it.optBoolean("italic", false)
+                    )
+                }
+                p.optJSONArray("tapes")?.objs()?.forEach {
+                    val ptsArr = it.optJSONArray("pts")
+                    val ptsList = mutableListOf<Float>()
+                    if (ptsArr != null) {
+                        for (j in 0 until ptsArr.length()) ptsList.add(ptsArr.getDouble(j).toFloat())
+                    }
+                    val filled = if (it.has("f")) it.getBoolean("f") else !it.optBoolean("r", false)
+                    tapes += Tape(
+                        it.getDouble("x").toFloat(), it.getDouble("y").toFloat(),
+                        it.getDouble("w").toFloat(), it.getDouble("h").toFloat(),
+                        it.optInt("c", 0xFFFDE68A.toInt()),
+                        filled,
+                        ptsList
                     )
                 }
             }
+        }.takeIf { it.isNotEmpty() } ?: listOf(Page(595f, 842f, -1, "lined"))
+    }.getOrElse { e ->
+        Log.e("NoteforME", "노트 파일 로드 실패(${meta.id}): ${e.message}", e)
+        // 빈 페이지로 열린 뒤 필기하면 자동 저장이 원본을 덮어씀 → 깨진 파일을 따로 남겨 둠
+        runCatching { noteFile(meta.id).baseFile.copyTo(File(notesDir, "${meta.id}.broken.json"), overwrite = true) }
+        listOf(Page(595f, 842f, -1, "lined"))
+    }
+
+    /** 썸네일 복구 전용: 노트 전체 대신 첫 번째 페이지만 빠르게 파싱 */
+    fun loadFirstPage(meta: NoteMeta): Page = runCatching {
+        val f = noteFile(meta.id)
+        if (!f.baseFile.exists()) error("Note file does not exist")
+        val p = JSONObject(f.readFully().decodeToString()).getJSONArray("pages").getJSONObject(0)
+        Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.getInt("pdfPage"), p.optString("bg", "plain")).apply {
+            grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
+            p.getJSONArray("inks").objs().forEach {
+                try { inks += inkFromJson(it) } catch (_: Exception) {}
+            }
+            p.optJSONArray("images")?.objs()?.forEach {
+                images += PageImage(it.getString("f"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optDouble("rot", 0.0).toFloat())
+            }
+            p.getJSONArray("texts").objs().forEach {
+                texts += TextBox(
+                    it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(),
+                    it.getString("text"), it.getDouble("size").toFloat(),
+                    it.optString("font", "sans"), it.optBoolean("bold", false), it.optBoolean("italic", false)
+                )
+            }
+            p.optJSONArray("tapes")?.objs()?.forEach {
+                val ptsArr = it.optJSONArray("pts")
+                val ptsList = mutableListOf<Float>()
+                if (ptsArr != null) for (j in 0 until ptsArr.length()) ptsList.add(ptsArr.getDouble(j).toFloat())
+                val filled = if (it.has("f")) it.getBoolean("f") else !it.optBoolean("r", false)
+                tapes += Tape(it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optInt("c", 0xFFFDE68A.toInt()), filled, ptsList)
+            }
         }
+    }.getOrElse { Page(595f, 842f, -1, "lined") }
 
-    // 자동 저장(IO 스레드)과 즉시 저장(앱을 내릴 때, 메인 스레드)이 겹칠 수 있음 → 같은 파일에 동시에 쓰지 않게 잠금
-    fun writeNote(meta: NoteMeta, pages: List<Page>) = synchronized(notesDir) { writeNoteJson(meta, pages) }
+    // 자동 저장(IO 스레드)과 즉시 저장(앱을 내릴 때)이 겹쳐도 단일 IO 직렬 큐 + AtomicFile로 안전 보장
+    fun writeNote(meta: NoteMeta, pages: List<Page>) {
+        val snap = frozen { snapshotPages(pages) }
+        writeNoteSnapshot(meta, snap)
+    }
 
-    private fun writeNoteJson(meta: NoteMeta, pages: List<Page>) = write(noteFile(meta.id), JSONObject().put("pages", JSONArray(pages.map { p ->
-        JSONObject().put("w", p.w.toDouble()).put("h", p.h.toDouble()).put("pdfPage", p.pdfPage).put("bg", p.bg).put("grow", p.grow).put("mark", p.mark)
-            .put("inks", JSONArray(p.inks.map(::inkToJson)))
-            .put("images", JSONArray(p.images.map { JSONObject().put("f", it.file).put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("h", r2(it.h)) }))
-            .put("texts", JSONArray(p.texts.filter { it.text.isNotBlank() }.map {
-                JSONObject().put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("text", it.text).put("size", r2(it.size))
-            }))
-    })))
+    fun writeNoteSnapshot(meta: NoteMeta, pages: List<PageSnapshot>) = synchronized(notesDir) {
+        val f = noteFile(meta.id)
+        val s = f.startWrite()
+        try {
+            JsonWriter(BufferedWriter(OutputStreamWriter(s, Charsets.UTF_8))).use { w ->
+                val si = StrokeInput()
+                w.beginObject()
+                w.name("pages").beginArray()
+                for (p in pages) {
+                    w.beginObject()
+                    w.name("w").value(p.w.toDouble())
+                    w.name("h").value(p.h.toDouble())
+                    w.name("pdfPage").value(p.pdfPage)
+                    w.name("bg").value(p.bg)
+                    w.name("grow").value(p.grow)
+                    w.name("mark").value(p.mark)
+
+                    w.name("inks").beginArray()
+                    for (k in p.inks) {
+                        val b = k.stroke.brush
+                        val inp = k.stroke.inputs
+                        val hasP = inp.hasPressure()
+                        w.beginObject()
+                        w.name("f").value(k.family)
+                        w.name("u").value(k.under)
+                        w.name("c").value(b.colorIntArgb)
+                        w.name("s").value(b.size.toDouble())
+                        w.name("t").value(inp.getToolType().value)
+                        w.name("p").beginArray()
+                        for (i in 0 until inp.size) {
+                            inp.populate(i, si)
+                            w.value(r2(si.x))
+                            w.value(r2(si.y))
+                            w.value(si.elapsedTimeMillis)
+                            w.value(if (hasP) r2(si.pressure) else -1.0)
+                        }
+                        w.endArray()
+                        w.endObject()
+                    }
+                    w.endArray()
+
+                    w.name("images").beginArray()
+                    for (im in p.images) {
+                        w.beginObject()
+                        w.name("f").value(im.file)
+                        w.name("x").value(r2(im.x))
+                        w.name("y").value(r2(im.y))
+                        w.name("w").value(r2(im.w))
+                        w.name("h").value(r2(im.h))
+                        w.name("rot").value(r2(im.rot))
+                        w.endObject()
+                    }
+                    w.endArray()
+
+                    w.name("texts").beginArray()
+                    for (t in p.texts) {
+                        w.beginObject()
+                        w.name("x").value(r2(t.x))
+                        w.name("y").value(r2(t.y))
+                        w.name("w").value(r2(t.w))
+                        w.name("text").value(t.text)
+                        w.name("size").value(r2(t.size))
+                        w.name("font").value(t.fontFamily)
+                        w.name("bold").value(t.bold)
+                        w.name("italic").value(t.italic)
+                        w.endObject()
+                    }
+                    w.endArray()
+
+                    w.name("tapes").beginArray()
+                    for (t in p.tapes) {
+                        w.beginObject()
+                        w.name("x").value(r2(t.x))
+                        w.name("y").value(r2(t.y))
+                        w.name("w").value(r2(t.w))
+                        w.name("h").value(r2(t.h))
+                        w.name("c").value(t.color)
+                        w.name("f").value(t.filled)
+                        w.name("pts").beginArray()
+                        for (pt in t.pts) w.value(r2(pt))
+                        w.endArray()
+                        w.endObject()
+                    }
+                    w.endArray()
+
+                    w.endObject()
+                }
+                w.endArray()
+                w.endObject()
+            }
+            f.finishWrite(s)
+        } catch (e: Exception) {
+            f.failWrite(s)
+            throw e
+        }
+    }
+
+    /** 메인 스레드를 멈추지 않고 즉시 스냅샷만 떠서 단일 IO 직렬 큐로 안전하게 저장 */
+    fun writeNoteAndIndexAsync(meta: NoteMeta, pagesSnap: List<PageSnapshot>) {
+        val i = notes.indexOfFirst { it.id == meta.id }
+        if (i >= 0) notes[i] = meta
+        val fSnap = folders.toList()
+        val nSnap = notes.toList()
+        val pSnap = pens.toList()
+        ioSaveScope.launch {
+            runCatching { writeNoteSnapshot(meta, pagesSnap) }
+            runCatching { writeIndexSnapshot(fSnap, nSnap, pSnap) }
+        }
+    }
+
+    fun updateMetaInMemory(meta: NoteMeta) {
+        val i = notes.indexOfFirst { it.id == meta.id }
+        if (i >= 0) notes[i] = meta
+    }
+
+    fun launchIoSave(block: () -> Unit) {
+        ioSaveScope.launch { runCatching { block() } }
+    }
 
     private fun inkToJson(k: Ink): JSONObject {
         val b = k.stroke.brush
@@ -531,5 +1421,202 @@ class Store(dir: File) {
         val f = o.getString("f")
         val brush = Brush.createWithColorIntArgb(familyOf(f), o.getInt("c"), o.getDouble("s").toFloat(), EPSILON)
         return Ink(Stroke(brush, batch), f, o.getBoolean("u"))
+    }
+
+    fun writeTemplateThumb(id: String, page: Page) = synchronized(templateThumbDir) {
+        val k = 360f / page.w
+        val bmp = Bitmap.createBitmap(360, max(1, min(page.h * k, 540f).roundToInt()), Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(android.graphics.Color.WHITE)
+        val m = Matrix().apply { setScale(k, k) }
+        val c = Canvas(bmp)
+        c.concat(m)
+        val renderer = InkTextures.createRenderer(resources)
+        frozen {
+            drawPaper(c, page)
+            drawImages(c, page)
+            for (ink in page.inks.sortedBy { !it.under }) renderer.draw(c, ink.stroke, m)
+            for (t in page.texts) drawTextBox(c, t)
+        }
+        val f = AtomicFile(templateThumbFile(id))
+        val out = f.startWrite()
+        try {
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+            f.finishWrite(out)
+        } catch (e: Exception) {
+            f.failWrite(out)
+        }
+        bmp.recycle()
+    }
+
+    fun loadTemplates() {
+        templates.clear()
+        val list = mutableListOf<PageTemplate>()
+        templateDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }?.forEach { f ->
+            runCatching {
+                val json = JSONObject(f.readText())
+                list += PageTemplate(
+                    id = json.getString("id"),
+                    name = json.getString("name"),
+                    w = json.getDouble("w").toFloat(),
+                    h = json.getDouble("h").toFloat(),
+                    bg = json.optString("bg", "plain"),
+                    grow = json.optBoolean("grow", false),
+                    created = json.optLong("created", f.lastModified()),
+                    isCustom = json.optBoolean("isCustom", true)
+                )
+            }
+        }
+        list.sortByDescending { it.created }
+        templates.addAll(list)
+        templateTick++
+    }
+
+    /** 현재 페이지의 레이아웃(배경, 획, 이미지, 글상자 등)을 템플릿으로 저장 */
+    fun savePageAsTemplate(name: String, page: Page): PageTemplate = synchronized(templateDir) {
+        val id = "tpl_${uid()}"
+        val tplFile = templateFile(id)
+
+        // 이미지 복제: imgDir -> templateImgDir
+        val newImages = mutableListOf<PageImage>()
+        frozen {
+            for (img in page.images) {
+                val src = File(imgDir, img.file)
+                val ext = src.extension.ifEmpty { "png" }
+                val tplImgName = "tpl_${uid()}.$ext"
+                val dest = File(templateImgDir, tplImgName)
+                if (src.exists()) {
+                    src.copyTo(dest, overwrite = true)
+                }
+                newImages.add(PageImage(tplImgName, img.x, img.y, img.w, img.h, img.rot))
+            }
+        }
+
+        val pageJson = frozen {
+            JSONObject().apply {
+                put("w", page.w.toDouble())
+                put("h", page.h.toDouble())
+                put("pdfPage", -1)
+                put("bg", page.bg)
+                put("grow", page.grow)
+                put("inks", JSONArray(page.inks.map(::inkToJson)))
+                put("images", JSONArray(newImages.map { JSONObject().put("f", it.file).put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("h", r2(it.h)).put("rot", r2(it.rot)) }))
+                put("texts", JSONArray(page.texts.filter { it.text.isNotBlank() }.map {
+                    JSONObject().put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("text", it.text).put("size", r2(it.size))
+                        .put("font", it.fontFamily).put("bold", it.bold).put("italic", it.italic)
+                }))
+                put("tapes", JSONArray(page.tapes.map {
+                    JSONObject().put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("h", r2(it.h)).put("c", it.color).put("f", it.filled)
+                        .put("pts", JSONArray(it.pts.map { pt -> r2(pt) }))
+                }))
+            }
+        }
+
+        val tplJson = JSONObject().apply {
+            put("id", id)
+            put("name", name)
+            put("w", page.w.toDouble())
+            put("h", page.h.toDouble())
+            put("bg", page.bg)
+            put("grow", page.grow)
+            put("created", System.currentTimeMillis())
+            put("isCustom", true)
+            put("page", pageJson)
+        }
+
+        tplFile.writeText(tplJson.toString(2))
+        runCatching { writeTemplateThumb(id, page) }
+
+        val tpl = PageTemplate(id, name, page.w, page.h, page.bg, page.grow, System.currentTimeMillis(), isCustom = true)
+        templates.add(0, tpl)
+        templateTick++
+        tpl
+    }
+
+    fun deleteTemplate(tpl: PageTemplate) {
+        templateFile(tpl.id).delete()
+        templateThumbFile(tpl.id).delete()
+        templates.remove(tpl)
+        templateTick++
+    }
+
+    /** 템플릿으로부터 다른 노트에 삽입할 완전히 새로운 페이지 생성 */
+    fun createPageFromTemplate(tpl: PageTemplate): Page {
+        if (!tpl.isCustom) {
+            val newP = Page(tpl.w, tpl.h, -1, tpl.bg)
+            when (tpl.id) {
+                "builtin_cornell" -> {
+                    newP.texts += TextBox(24f, 20f, 547f, "제목 / 일자: ", 14f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 60f, 150f, "【 핵심 키워드 / 단서 】", 12f, "sans", bold = true)
+                    newP.texts += TextBox(190f, 60f, 381f, "【 필기 내용 】", 12f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 700f, 547f, "【 요약 (Summary) 】", 12f, "sans", bold = true)
+                }
+                "builtin_planner" -> {
+                    newP.texts += TextBox(24f, 24f, 547f, "오늘의 목표 & 핵심 할 일", 16f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 70f, 547f, "□ \n□ \n□ \n□ \n□ \n□ \n□ \n□ ", 14f, "sans")
+                }
+            }
+            return newP
+        }
+
+        val tplFile = templateFile(tpl.id)
+        if (!tplFile.exists()) {
+            return Page(tpl.w, tpl.h, -1, tpl.bg).apply { grow = tpl.grow }
+        }
+
+        return runCatching {
+            val json = JSONObject(tplFile.readText())
+            val p = json.getJSONObject("page")
+            val newPage = Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), -1, p.optString("bg", tpl.bg)).apply {
+                grow = p.optBoolean("grow", tpl.grow)
+                mark = false
+            }
+
+            p.optJSONArray("inks")?.objs()?.forEach {
+                try { newPage.inks += inkFromJson(it) } catch (e: Exception) { Log.w("NoteforME", "템플릿 획 로드 실패", e) }
+            }
+
+            p.optJSONArray("images")?.objs()?.forEach {
+                val tplImgFile = it.getString("f")
+                val src = File(templateImgDir, tplImgFile)
+                val ext = src.extension.ifEmpty { "png" }
+                val newImgFile = "${uid()}.$ext"
+                val dest = File(imgDir, newImgFile)
+                if (src.exists()) {
+                    src.copyTo(dest, overwrite = true)
+                    newPage.images += PageImage(newImgFile, it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optDouble("rot", 0.0).toFloat())
+                }
+            }
+
+            p.optJSONArray("texts")?.objs()?.forEach {
+                newPage.texts += TextBox(
+                    it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(),
+                    it.getString("text"), it.getDouble("size").toFloat(),
+                    it.optString("font", "sans"),
+                    it.optBoolean("bold", false),
+                    it.optBoolean("italic", false)
+                )
+            }
+
+            p.optJSONArray("tapes")?.objs()?.forEach {
+                val ptsArr = it.optJSONArray("pts")
+                val ptsList = mutableListOf<Float>()
+                if (ptsArr != null) {
+                    for (j in 0 until ptsArr.length()) ptsList.add(ptsArr.getDouble(j).toFloat())
+                }
+                val filled = if (it.has("f")) it.getBoolean("f") else !it.optBoolean("r", false)
+                newPage.tapes += Tape(
+                    it.getDouble("x").toFloat(), it.getDouble("y").toFloat(),
+                    it.getDouble("w").toFloat(), it.getDouble("h").toFloat(),
+                    it.optInt("c", 0xFFFDE68A.toInt()),
+                    filled,
+                    ptsList
+                )
+            }
+
+            newPage
+        }.getOrElse { e ->
+            Log.e("NoteforME", "템플릿 페이지 생성 실패", e)
+            Page(tpl.w, tpl.h, -1, tpl.bg)
+        }
     }
 }

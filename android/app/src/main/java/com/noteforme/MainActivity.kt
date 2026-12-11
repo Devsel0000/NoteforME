@@ -213,8 +213,8 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
         if (uri == null) return@rememberLauncherForActivityResult
         scope.launch(Dispatchers.IO) {
             try {
-                val count = ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) }
-                withContext(Dispatchers.Main) { Toast.makeText(ctx, "성공적으로 복원되었습니다 (노트 ${count}개).", Toast.LENGTH_SHORT).show() }
+                val (added, updated) = ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) }
+                withContext(Dispatchers.Main) { Toast.makeText(ctx, "복원했습니다: 노트 ${added}개 추가, ${updated}개 갱신", Toast.LENGTH_SHORT).show() }
             } catch (e: Exception) {
                 withContext(Dispatchers.Main) { Toast.makeText(ctx, "복원 실패: ${e.message}", Toast.LENGTH_LONG).show() }
             }
@@ -912,7 +912,8 @@ private fun BackupRestoreDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 Text("노트, 폴더, 이미지, 가져온 문서를 ZIP 파일 하나로 저장하거나 되살립니다.", fontSize = 14.sp, color = pal.muted)
-                Text("복원하면 노트 목록이 백업한 때로 돌아갑니다. 그 뒤에 만든 노트는 목록에서 빠집니다.", fontSize = 13.sp, color = pal.danger)
+                Text("백업에 있는 노트를 지금 노트와 합칩니다. 같은 노트는 더 최근에 고친 쪽을 남깁니다.", fontSize = 13.sp, color = pal.muted)
+                Text("백업한 뒤에 지운 노트는 복원하면 다시 생깁니다.", fontSize = 13.sp, color = pal.danger)
                 OutlinedButton(
                     onClick = onBackup,
                     modifier = Modifier.fillMaxWidth(),

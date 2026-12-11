@@ -170,7 +170,7 @@ object InkTextures {
                 val n3 = valueNoise(x * 0.6f, y3, 64)
                 var v = n1 * 0.45f + n2 * 0.35f + n3 * 0.20f
                 v *= kotlin.math.sqrt(v)
-                val alpha = (35 + v * 205).roundToInt().coerceIn(0, 255)
+                val alpha = (90 + v * 190).roundToInt().coerceIn(0, 255) // 불투명도 0.35~1.0 (평균 0.6): 종이 결은 남기되 너무 하얗지 않게
                 pixels[row + x] = (alpha shl 24) or 0x00FFFFFF
             }
         }
@@ -253,11 +253,11 @@ private val pencilBrush by lazy @SuppressLint("RestrictedApi") {
                             responseTimeMillis = 15L,
                             enabledToolTypes = setOf(InputToolType.STYLUS),
                         ),
-                        // 2) 필압 -> 불투명도(Opacity): 살살 그으면 연하게(0.35배), 꾹 누르면 진하게(1.0배) -> 스케치북 연필 질감 핵심!
+                        // 2) 필압 -> 불투명도(Opacity): 살살 그으면 연하게(0.5배), 꾹 누르면 진하게(1.0배) -> 스케치북 연필 질감 핵심!
                         BrushBehavior(
                             BrushBehavior.Source.NORMALIZED_PRESSURE, BrushBehavior.Target.OPACITY_MULTIPLIER,
                             sourceValueRangeStart = 0.05f, sourceValueRangeEnd = 0.8f,
-                            targetModifierRangeStart = 0.35f, targetModifierRangeEnd = 1.0f,
+                            targetModifierRangeStart = 0.5f, targetModifierRangeEnd = 1.0f,
                             responseTimeMillis = 15L,
                             enabledToolTypes = setOf(InputToolType.STYLUS),
                         ),
@@ -284,6 +284,13 @@ private val pencilBrush by lazy @SuppressLint("RestrictedApi") {
                             targetModifierRangeStart = 1.0f, targetModifierRangeEnd = 0.75f,
                             responseTimeMillis = 20L,
                         ),
+                        // 6) 가장자리 요철: 지나온 거리(굵기의 0.6배 간격)에 따라 굵기를 0.8~1.0배로 흔듦 → 종이 결에 걸린 듯 울퉁불퉁한 외곽
+                        BrushBehavior(listOf(
+                            BrushBehavior.TargetNode(
+                                BrushBehavior.Target.SIZE_MULTIPLIER, 0.8f, 1.0f,
+                                BrushBehavior.NoiseNode(7, BrushBehavior.DampingSource.DISTANCE_IN_MULTIPLES_OF_BRUSH_SIZE, 0.6f),
+                            )
+                        )),
                     )
                 ),
                 BrushPaint(
@@ -662,6 +669,76 @@ fun snapshotPages(pages: List<Page>): List<PageSnapshot> = pages.map { p ->
     )
 }
 
+/**
+ * 야간 모드 색 변환 (android ColorMatrix 4x5 순서). 밝기만 뒤집고 색상(hue)은 유지: CSS invert(1) hue-rotate(180deg) 계열.
+ * 흰 종이 → #1C1C1E(야간 종이색), 검정 → 밝은 회색(230). 빨강은 밝은 빨강, 노랑은 어두운 노랑으로.
+ * 화면 그리기(필터)와 nightColor가 이 상수 하나를 같이 씀. 저장되는 색은 바꾸지 않음
+ */
+val NIGHT_MATRIX: FloatArray = run {
+    val k = (230f - 0x1C) / 255f // 0 → 230, 255 → 28
+    // hue-rotate(180deg) 행렬. 각 행의 합이 1 → 회색은 회색으로 남음
+    val h = floatArrayOf(-0.574f, 1.430f, 0.144f, 0.426f, 0.430f, 0.144f, 0.426f, 1.430f, -0.856f)
+    FloatArray(20).also { m ->
+        for (r in 0..2) {
+            for (c in 0..2) m[r * 5 + c] = -k * h[r * 3 + c]
+            m[r * 5 + 4] = 230f
+        }
+        m[18] = 1f // 알파 유지
+    }
+}
+
+/** NIGHT_MATRIX를 색 하나(ARGB)에 적용. 그리는 중인 획(InProgressStrokesView)과 글상자처럼 필터를 걸 수 없는 곳에 씀 */
+fun nightColor(argb: Int): Int {
+    val r = (argb shr 16) and 0xFF; val g = (argb shr 8) and 0xFF; val b = argb and 0xFF
+    val m = NIGHT_MATRIX
+    fun ch(row: Int) = (m[row * 5] * r + m[row * 5 + 1] * g + m[row * 5 + 2] * b + m[row * 5 + 4]).roundToInt().coerceIn(0, 255)
+    return (argb and 0xFF000000.toInt()) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
+}
+
+class BackupMerge(val notes: List<NoteMeta>, val folders: List<Folder>, val fromBackup: Set<String>, val added: Int, val updated: Int)
+
+/**
+ * 복원 합치기 규칙 (노트 id 기준).
+ * 노트: 같은 id는 updated가 더 큰 쪽(trashed 값까지 통째로), 같으면 지금 것. 지금에만 있으면 그대로, 백업에만 있으면 추가.
+ * 폴더: id 기준 합집합, 겹치면 지금 것. fromBackup = 백업 쪽이 이겨서 파일을 옮겨야 하는 노트 id
+ */
+fun mergeBackup(curNotes: List<NoteMeta>, curFolders: List<Folder>, bakNotes: List<NoteMeta>, bakFolders: List<Folder>): BackupMerge {
+    val bakById = bakNotes.associateBy { it.id }
+    val curIds = curNotes.mapTo(HashSet()) { it.id }
+    val fromBackup = mutableSetOf<String>()
+    var updated = 0
+    val notes = curNotes.map { c ->
+        val b = bakById[c.id]
+        if (b != null && b.updated > c.updated) { fromBackup += b.id; updated++; b } else c
+    }.toMutableList()
+    val addedNotes = bakNotes.filter { it.id !in curIds }
+    notes += addedNotes
+    fromBackup += addedNotes.map { it.id }
+    val curFolderIds = curFolders.mapTo(HashSet()) { it.id }
+    val folders = curFolders + bakFolders.filter { it.id !in curFolderIds }
+    // 지금 지운 폴더를 가리키는 백업 노트는 목록에서 안 보이게 되므로 맨 위로 꺼냄
+    val folderIds = folders.mapTo(HashSet()) { it.id }
+    for (i in notes.indices) notes[i].let { n -> if (n.folderId != null && n.folderId !in folderIds) notes[i] = n.copy(folderId = null) }
+    return BackupMerge(notes, folders, fromBackup, addedNotes.size, updated)
+}
+
+/**
+ * 어느 노트 파일에도 이름이 나오지 않는 사진 파일 목록. JSON으로 읽지 않고 파일 글자에서 이름을 찾음 → .broken.json의 사진도 남음.
+ * 방금(10분 안) 만든 사진은 아직 노트에 저장 전일 수 있어 제외. 노트 폴더나 파일을 하나라도 못 읽으면 예외 → 아무것도 안 지움
+ */
+fun findOrphanImages(imgDir: File, notesDir: File, now: Long): List<File> {
+    val unused = imgDir.listFiles()?.filter { it.isFile && now - it.lastModified() > 10 * 60_000L }?.associateByTo(HashMap()) { it.name }
+        ?: error("사진 폴더를 읽을 수 없음")
+    val noteFiles = notesDir.listFiles() ?: error("노트 폴더를 읽을 수 없음")
+    for (nf in noteFiles) {
+        if (unused.isEmpty()) break
+        if (!nf.isFile) continue
+        val text = nf.readText()
+        unused.keys.removeAll { text.contains(it) }
+    }
+    return unused.values.toList()
+}
+
 class Store(val dir: File, val resources: android.content.res.Resources? = null) {
     val folders = mutableStateListOf<Folder>()
     val notes = mutableStateListOf<NoteMeta>()
@@ -727,17 +804,27 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     }
     private val index = AtomicFile(File(dir, "index.json"))
     private fun noteFile(id: String) = AtomicFile(File(notesDir, "$id.json"))
+    private var pencilSeeded = false // v0.2 사용자에게 연필 펜을 한 번 넣었는지. index.json에 같이 저장 → 지운 연필이 되살아나지 않음
 
     init {
         Pics.dir = imgDir
-        readIndex()?.let { (f, n, p) -> folders += f; notes += n; pens += p }
+        val idx = readIndex()
+        idx?.let { folders += it.folders; notes += it.notes; pens += it.pens; pencilSeeded = it.pencilSeeded }
         if (pens.isEmpty()) {
             pens += DEFAULT_PENS
-        } else if (pens.none { it.family == "pencil" }) {
+        } else if (!pencilSeeded && pens.none { it.family == "pencil" }) {
             pens.add(1, Pen("연필", "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f))
         }
+        if (!pencilSeeded) {
+            pencilSeeded = true
+            if (idx != null) saveIndex() // 새 설치는 아래 시작 가이드 노트를 만들 때 저장됨
+        }
         val now = System.currentTimeMillis()
-        notes.filter { it.trashed > 0 && now - it.trashed > TRASH_DAYS * DAY }.forEach(::delete) // 30일 지난 휴지통
+        val expired = notes.filter { it.trashed > 0 && now - it.trashed > TRASH_DAYS * DAY } // 30일 지난 휴지통
+        if (expired.isNotEmpty()) {
+            expired.forEach(::removeNote)
+            ioSaveScope.launch { runCatching { cleanupOrphanImages() } }
+        }
         if (notes.isEmpty() && !index.baseFile.exists()) {
             createWelcomeNote()
         }
@@ -750,43 +837,31 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     fun trash(meta: NoteMeta) = update(meta.copy(trashed = System.currentTimeMillis()))
     fun restore(meta: NoteMeta) = update(meta.copy(trashed = 0L, folderId = meta.folderId?.takeIf { f -> folders.any { it.id == f } }))
     fun emptyTrash() {
-        trashedNotes.forEach(::delete)
-        cleanupOrphanImages()
+        trashedNotes.forEach(::removeNote)
+        ioSaveScope.launch { runCatching { cleanupOrphanImages() } }
     }
 
-    fun cleanupOrphanImages() {
-        runCatching {
-            val noteFiles = notesDir.listFiles()?.filter { it.name.endsWith(".json") } ?: emptyList()
-            val usedImgs = mutableSetOf<String>()
-            for (nf in noteFiles) {
-                runCatching {
-                    val oj = JSONObject(nf.readText())
-                    val op = oj.optJSONArray("pages") ?: JSONArray()
-                    for (i in 0 until op.length()) {
-                        val p = op.optJSONObject(i) ?: continue
-                        val ims = p.optJSONArray("images") ?: continue
-                        for (j in 0 until ims.length()) {
-                            val name = ims.optJSONObject(j)?.optString("f")
-                            if (!name.isNullOrEmpty()) usedImgs += name
-                        }
-                    }
-                }
-            }
-            imgDir.listFiles()?.forEach { file ->
-                if (file.name !in usedImgs) {
-                    file.delete()
-                    Pics.evict(file.name)
-                }
-            }
-        }
+    /**
+     * 어느 노트 파일에도 이름이 나오지 않는 사진 파일을 지움. 모든 노트 파일을 읽으므로 저장 큐에서만 부름.
+     * JSON으로 읽지 않고 파일 글자에서 사진 이름을 찾음 → JSON이 깨진 노트(.broken.json 등)의 사진도 지움 대상에서 빠짐.
+     * 노트 폴더나 파일을 하나라도 못 읽으면 아무것도 지우지 않음
+     */
+    private fun cleanupOrphanImages() {
+        runCatching { findOrphanImages(imgDir, notesDir, System.currentTimeMillis()).forEach { it.delete(); Pics.evict(it.name) } }
     }
 
-    /** index.json → (폴더, 노트, 펜). 없거나 깨졌으면 null. 깨진 파일은 index.broken.json으로 남겨 둠 (다음 저장이 덮어쓰므로) */
-    private fun readIndex(): Triple<List<Folder>, List<NoteMeta>, List<Pen>>? {
+    private class IndexData(val folders: List<Folder>, val notes: List<NoteMeta>, val pens: List<Pen>, val pencilSeeded: Boolean)
+
+    /** index.json → 폴더, 노트, 펜. 없거나 깨졌으면 null. 깨진 파일은 index.broken.json으로 남겨 둠 (다음 저장이 덮어쓰므로) */
+    private fun readIndex(): IndexData? {
         if (!index.baseFile.exists()) return null
-        return runCatching {
-            val o = JSONObject(index.readFully().decodeToString())
-            Triple(
+        return runCatching { parseIndex(JSONObject(index.readFully().decodeToString())) }.onFailure { e ->
+            Log.e("NoteforME", "index.json 읽기 실패", e)
+            runCatching { index.baseFile.copyTo(File(dir, "index.broken.json"), overwrite = true) }
+        }.getOrNull()
+    }
+
+    private fun parseIndex(o: JSONObject) = IndexData(
                 o.getJSONArray("folders").objs().map { Folder(it.getString("id"), it.getString("name"), it.optString("parentId").ifEmpty { null }) },
                 o.getJSONArray("notes").objs().map {
                     NoteMeta(
@@ -797,12 +872,8 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 (o.optJSONArray("pens")?.objs() ?: emptyList()).map {
                     Pen(it.getString("name"), it.getString("family"), it.getInt("color"), it.getDouble("size").toFloat(), it.getBoolean("under"), it.optDouble("smoothing", 0.0).toFloat())
                 },
+                o.optBoolean("pencilSeeded"),
             )
-        }.onFailure { e ->
-            Log.e("NoteforME", "index.json 읽기 실패", e)
-            runCatching { index.baseFile.copyTo(File(dir, "index.broken.json"), overwrite = true) }
-        }.getOrNull()
-    }
 
     /** 모든 index 쓰기는 직렬 큐 한 줄로: 먼저 뜬 스냅샷이 나중 것을 덮어쓰지 않게 (스냅샷은 메인 스레드에서 뜸) */
     fun saveIndex() {
@@ -854,6 +925,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                     w.endObject()
                 }
                 w.endArray()
+                w.name("pencilSeeded").value(pencilSeeded) // init에서 한 번 정해진 뒤로 바뀌지 않음
                 w.endObject()
             }
             f.finishWrite(s)
@@ -957,15 +1029,15 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     }
 
     /**
-     * ZIP 백업으로 전체 복원. 임시 폴더에 다 푼 뒤 index.json이 멀쩡할 때만 덮어씀 → 잘린 파일, 다른 ZIP이면 기존 데이터 그대로.
-     * 저장 큐에서 실행: 대기 중이던 저장이 복원본을 덮어쓰지 않게
+     * ZIP 백업을 지금 데이터와 합침 (규칙은 mergeBackup). 임시 폴더에 다 푼 뒤 index.json이 멀쩡할 때만 진행 → 잘린 파일, 다른 ZIP이면 기존 데이터 그대로.
+     * 저장 큐에서 실행: 대기 중이던 저장이 복원본을 덮어쓰지 않게. 반환: (추가한 노트 수, 갱신한 노트 수)
      */
-    suspend fun importBackup(inStream: InputStream): Int {
-        val count = withContext(ioSaveDispatcher) {
+    suspend fun importBackup(inStream: InputStream): Pair<Int, Int> {
+        val (curFolders, curNotes, curPens) = withContext(Dispatchers.Main) { Triple(folders.toList(), notes.toList(), pens.toList()) }
+        val result = withContext(ioSaveDispatcher) {
             val stage = File(dir, "restore_tmp").apply { deleteRecursively(); mkdirs() }
             try {
                 val root = stage.canonicalPath + File.separator
-                var n = 0
                 ZipInputStream(inStream.buffered()).use { zis ->
                     while (true) {
                         val e = zis.nextEntry ?: break
@@ -974,21 +1046,34 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                         if (e.isDirectory) { t.mkdirs(); continue }
                         t.parentFile?.mkdirs()
                         t.outputStream().use { zis.copyTo(it) }
-                        if (e.name.startsWith("notes/") && e.name.endsWith(".json")) n++
                     }
                 }
                 val idx = File(stage, "index.json")
-                require(idx.exists() && runCatching { JSONObject(idx.readText()).getJSONArray("notes") }.isSuccess) {
-                    "NoteforME 백업 파일이 아니거나 손상되었습니다"
-                }
-                fun place(f: File) {
-                    val target = File(dir, f.relativeTo(stage).path)
+                val bak = runCatching { parseIndex(JSONObject(idx.readText())) }.getOrNull()
+                    ?: throw IllegalArgumentException("NoteforME 백업 파일이 아니거나 손상되었습니다")
+                // 노트 파일이 빠진 백업 항목은 버림: 목록에만 있고 열리지 않는 노트가 생기지 않게
+                val bakNotes = bak.notes.filter { File(stage, "notes/${it.id}.json").isFile }
+                val m = mergeBackup(curNotes, curFolders, bakNotes, bak.folders)
+                fun place(rel: String, overwrite: Boolean) {
+                    val f = File(stage, rel)
+                    val target = File(dir, rel)
+                    if (!f.isFile || (!overwrite && target.exists())) return
                     target.parentFile?.mkdirs()
                     check(f.renameTo(target)) { "복원 파일을 옮기지 못했습니다: ${target.name}" }
                 }
-                stage.walkBottomUp().filter { it.isFile && it != idx }.forEach(::place)
-                place(idx) // 목록은 마지막에: 중간에 실패해도 이전 목록이 가리키는 파일은 그대로
-                n
+                // 이름이 고유 id인 파일: 지금 없는 것만
+                for (sub in listOf("pdfs", "images", "templates", "template_images", "template_thumbs")) {
+                    File(stage, sub).listFiles()?.forEach { place("$sub/${it.name}", overwrite = false) }
+                }
+                // 노트 파일: 백업 쪽이 이긴 노트만
+                for (id in m.fromBackup) {
+                    place("notes/$id.json", overwrite = true)
+                    if (File(stage, "thumbs/$id.png").isFile) place("thumbs/$id.png", overwrite = true)
+                    else thumbFile(id).delete() // 옛 내용의 썸네일이 남지 않게. 없으면 목록 카드가 새로 만듦
+                }
+                val mergedPens = curPens.ifEmpty { bak.pens }
+                writeIndexSnapshot(m.folders, m.notes, mergedPens) // 목록은 마지막에: 중간에 실패해도 이전 목록이 가리키는 파일은 그대로
+                m
             } finally {
                 stage.deleteRecursively()
             }
@@ -1000,14 +1085,14 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             thumbTick++
             templateTick++
         }
-        return count
+        return result.added to result.updated
     }
 
     private fun reloadIndex() {
-        val (f, n, p) = readIndex() ?: return
-        folders.clear(); folders += f
-        notes.clear(); notes += n
-        if (p.isNotEmpty()) { pens.clear(); pens += p }
+        val d = readIndex() ?: return
+        folders.clear(); folders += d.folders
+        notes.clear(); notes += d.notes
+        if (d.pens.isNotEmpty()) { pens.clear(); pens += d.pens }
     }
 
     suspend fun importDocument(resolver: ContentResolver, uri: Uri, fileName: String, folderId: String?): NoteMeta {
@@ -1021,19 +1106,18 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val pdfId = uid()
         val tempPdf = File(pdfDir, "$pdfId.pdf")
         val success = withContext(Dispatchers.IO) {
-            tempPdf.outputStream().use { out ->
-                DocumentConverter.convertToPdf(resolver, uri, fileName, out)
+            try {
+                tempPdf.outputStream().use { out -> DocumentConverter.convertToPdf(resolver, uri, fileName, out) }
+            } catch (e: Exception) {
+                tempPdf.delete()
+                throw e
             }
         }
         if (!success) {
             tempPdf.delete()
             throw IllegalArgumentException("지원하지 않는 문서 형식이거나 변환에 실패했습니다: $fileName")
         }
-        val pages = withContext(Dispatchers.IO) {
-            PdfRenderer(ParcelFileDescriptor.open(tempPdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
-                (0 until r.pageCount).map { i -> r.openPage(i).use { Page(it.width.toFloat(), it.height.toFloat(), i) } }
-            }
-        }
+        val pages = withContext(Dispatchers.IO) { readPdfPages(tempPdf) }
         val noteTitle = fileName.substringBeforeLast(".").ifEmpty { "문서" }
         val meta = create(noteTitle, folderId, pdfId, pages)
         withContext(Dispatchers.IO) { writeThumb(meta, pages[0]) }
@@ -1047,19 +1131,22 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val pages = withContext(Dispatchers.IO) {
             // 원본 파일을 그대로 보관 → 화면 배율에 맞춰 매번 다시 렌더링
             resolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
-            try {
-                PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
-                    (0 until r.pageCount).map { i -> r.openPage(i).use { Page(it.width.toFloat(), it.height.toFloat(), i) } }
-                }.also { check(it.isNotEmpty()) { "페이지가 없는 PDF" } } // 빈 노트는 편집 화면이 못 염
-            } catch (e: Exception) {
-                f.delete()
-                throw e
-            }
+            readPdfPages(f)
         }
         val meta = create(title, folderId, pdfId, pages)
         withContext(Dispatchers.IO) { writeThumb(meta, pages[0]) }
         thumbTick++
         return meta
+    }
+
+    /** PDF 파일의 쪽 크기 → 빈 페이지 목록. 못 읽거나 쪽이 없으면 파일을 지우고 예외 */
+    private fun readPdfPages(f: File): List<Page> = try {
+        PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
+            (0 until r.pageCount).map { i -> r.openPage(i).use { Page(it.width.toFloat(), it.height.toFloat(), i) } }
+        }.also { check(it.isNotEmpty()) { "페이지가 없는 PDF" } } // 빈 노트는 편집 화면이 못 염
+    } catch (e: Exception) {
+        f.delete()
+        throw e
     }
 
     /** 사진을 줄여서(긴 변 1600px) 보관하고 (파일명, 가로, 세로) 반환. 카메라 사진의 회전 정보도 반영 */
@@ -1099,53 +1186,24 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         return copy
     }
 
+    /** 영구 삭제. 목록은 메인 스레드에서 바로 빼고, 파일은 저장 큐에서 지움 (편집 화면을 닫을 때 걸어 둔 저장이 먼저 끝남) */
     fun delete(meta: NoteMeta) {
-        runCatching {
-            val f = noteFile(meta.id).baseFile
-            if (f.exists()) {
-                val json = JSONObject(f.readText())
-                val pArr = json.optJSONArray("pages") ?: JSONArray()
-                val imgs = mutableSetOf<String>()
-                for (i in 0 until pArr.length()) {
-                    val p = pArr.optJSONObject(i) ?: continue
-                    val imArr = p.optJSONArray("images") ?: continue
-                    for (j in 0 until imArr.length()) {
-                        val name = imArr.optJSONObject(j)?.optString("f")
-                        if (!name.isNullOrEmpty()) imgs += name
-                    }
-                }
-                if (imgs.isNotEmpty()) {
-                    val otherNotes = notesDir.listFiles()?.filter { it.name != "${meta.id}.json" && it.name.endsWith(".json") } ?: emptyList()
-                    val otherImgs = mutableSetOf<String>()
-                    for (nf in otherNotes) {
-                        runCatching {
-                            val oj = JSONObject(nf.readText())
-                            val op = oj.optJSONArray("pages") ?: JSONArray()
-                            for (i in 0 until op.length()) {
-                                val p = op.optJSONObject(i) ?: continue
-                                val ims = p.optJSONArray("images") ?: continue
-                                for (j in 0 until ims.length()) {
-                                    val name = ims.optJSONObject(j)?.optString("f")
-                                    if (!name.isNullOrEmpty()) otherImgs += name
-                                }
-                            }
-                        }
-                    }
-                    for (img in imgs) {
-                        if (img !in otherImgs) {
-                            File(imgDir, img).delete()
-                            Pics.evict(img)
-                        }
-                    }
-                }
-            }
-        }
-        evictThumbCache(meta.id)
-        thumbFile(meta.id).delete()
-        noteFile(meta.id).delete()
-        meta.pdfId?.let { File(pdfDir, "$it.pdf").delete() }
+        removeNote(meta)
+        ioSaveScope.launch { runCatching { cleanupOrphanImages() } }
+    }
+
+    /** 이미지 정리 없이 노트 하나를 지움. 여러 개를 지울 때는 끝나고 cleanupOrphanImages를 한 번만 */
+    private fun removeNote(meta: NoteMeta) {
         notes.removeAll { it.id == meta.id }
         saveIndex()
+        evictThumbCache(meta.id)
+        ioSaveScope.launch {
+            runCatching {
+                thumbFile(meta.id).delete()
+                noteFile(meta.id).delete()
+                meta.pdfId?.let { File(pdfDir, "$it.pdf").delete() }
+            }
+        }
     }
 
     /** 폴더만 지움. 안의 노트와 하위 폴더는 한 단계 위로 올라감 */
@@ -1185,6 +1243,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     }
 
     fun loadNote(meta: NoteMeta): List<Page> = runCatching {
+        var inkFailed = false
         val f = noteFile(meta.id)
         if (!f.baseFile.exists()) error("Note file does not exist")
         JSONObject(f.readFully().decodeToString()).getJSONArray("pages").objs().map { p ->
@@ -1192,7 +1251,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
                 p.getJSONArray("inks").objs().forEach {
                     // 획 하나가 깨져도 노트 전체는 열리게. 깨진 획은 파일에 남아 있지만 다음 저장 때 빠짐
-                    try { inks += inkFromJson(it) } catch (e: Exception) { Log.w("NoteforME", "획 불러오기 실패", e) }
+                    try { inks += inkFromJson(it) } catch (e: Exception) { inkFailed = true; Log.w("NoteforME", "획 불러오기 실패", e) }
                 }
                 p.optJSONArray("images")?.objs()?.forEach {
                     images += PageImage(it.getString("f"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optDouble("rot", 0.0).toFloat())
@@ -1222,6 +1281,8 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                     )
                 }
             }
+        }.also { // 획이 빠진 채 열리면 다음 저장이 원본을 덮어씀 → 원본을 따로 남겨 둠
+            if (inkFailed) runCatching { f.baseFile.copyTo(File(notesDir, "${meta.id}.broken.json"), overwrite = true) }
         }.takeIf { it.isNotEmpty() } ?: listOf(Page(595f, 842f, -1, "lined"))
     }.getOrElse { e ->
         Log.e("NoteforME", "노트 파일 로드 실패(${meta.id}): ${e.message}", e)

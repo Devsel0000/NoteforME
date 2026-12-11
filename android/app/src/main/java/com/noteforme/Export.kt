@@ -173,11 +173,13 @@ fun drawTape(c: Canvas, t: Tape) {
     }
 }
 
-/** 필기와 글상자를 넣은 PDF. PDF 원본 페이지는 그림으로 들어감. progress는 백그라운드 스레드에서 불림 */
+/** 필기와 글상자를 넣은 PDF. 원본 PDF 페이지와 연필 획은 그림, 나머지 필기·글상자·종이 무늬는 벡터. progress는 백그라운드 스레드에서 불림 */
 suspend fun exportPdf(store: Store, meta: NoteMeta, pages: List<Page>, out: OutputStream, progress: (Int) -> Unit) = withContext(Dispatchers.IO) {
     writePdf(store, meta, pages, out, progress)
 }
 
+// forcePathRendering: 안드로이드 14+ 기본(메시 그리기)은 PDF 캔버스에 벡터로 안 남음. 공개 대체 API가 없어 내부용 API 사용
+@SuppressLint("RestrictedApi")
 private fun writePdf(store: Store, meta: NoteMeta, pages: List<Page>, out: OutputStream, progress: (Int) -> Unit) {
     val doc = PdfDocument()
     var srcFd: ParcelFileDescriptor? = null
@@ -194,47 +196,59 @@ private fun writePdf(store: Store, meta: NoteMeta, pages: List<Page>, out: Outpu
             }
         }
     }
-    val renderer = InkTextures.createRenderer(store.resources)
+    val vector = CanvasStrokeRenderer.create(forcePathRendering = true) // 경로로 그려야 PDF에 벡터로 남음 (확대해도 선명)
+    val textured = InkTextures.createRenderer(store.resources) // 연필 질감은 경로로 못 그림 → 비트맵
+    val identity = Matrix()
     val bmpPaint = Paint(Paint.FILTER_BITMAP_FLAG)
     try {
         pages.forEachIndexed { i, p ->
             val pw = maxOf(1, p.w.roundToInt())
             val ph = maxOf(1, p.h.roundToInt())
-            // 무한 캔버스 등 거대 페이지에서 OOM 방지를 위해 최대 해상도를 4096px로 제한
-            val scale = minOf(2f, 4096f / maxOf(pw, ph))
+            // 비트맵 부분(원본 PDF, 연필)만: 3배(216dpi), 무한 캔버스 같은 거대 페이지는 OOM 방지로 4096px 상한. 벡터 부분은 제한 없음
+            val scale = minOf(3f, 4096f / maxOf(pw, ph))
             val bw = maxOf(1, (pw * scale).roundToInt())
             val bh = maxOf(1, (ph * scale).roundToInt())
-            val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
-            val c = Canvas(bmp)
-            c.drawColor(android.graphics.Color.WHITE)
+            val dst = RectF(0f, 0f, pw.toFloat(), ph.toFloat())
+            val page = doc.startPage(PdfDocument.PageInfo.Builder(pw, ph, i + 1).create())
+            val c = page.canvas
 
             val currentSrc = src
             if (p.pdfPage >= 0 && currentSrc != null && p.pdfPage < currentSrc.pageCount) {
+                // ponytail: 원본 페이지는 그림으로 들어감. 원본 벡터를 그대로 합치려면 PDF 편집 라이브러리(PDFBox 등)가 필요
+                val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                bmp.eraseColor(android.graphics.Color.WHITE)
                 try {
                     currentSrc.openPage(p.pdfPage).use {
                         it.render(bmp, null, Matrix().apply { setScale(scale, scale) }, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
                     }
+                    c.drawBitmap(bmp, null, dst, bmpPaint)
                 } catch (e: Exception) {
                     android.util.Log.w("NoteforME", "PDF 배경 렌더링 실패: $e")
                 }
+                bmp.recycle()
             }
 
             frozen {
-                c.save()
-                c.scale(scale, scale)
                 drawPaper(c, p)
                 drawImages(c, p)
-                val identity = Matrix()
-                for (k in p.inks.sortedBy { !it.under }) renderer.draw(c, k.stroke, identity)
-                for (t in p.texts) drawTextBox(c, t)
+                val inks = p.inks.sortedBy { !it.under } // 형광펜은 글씨 아래
+                for (k in inks) if (k.family != "pencil") vector.draw(c, k.stroke, identity)
+                // ponytail: 연필 획은 투명 비트맵 한 장에 모아 일반 획 위에 올림 → 연필과 다른 펜이 겹친 곳은 앞뒤가 화면과 다를 수 있음.
+                // 순서를 지켜야 하면 연속한 연필 획끼리 묶어 여러 장으로 나눠 올리면 됨
+                val pencils = inks.filter { it.family == "pencil" }
+                if (pencils.isNotEmpty()) {
+                    val bmp = Bitmap.createBitmap(bw, bh, Bitmap.Config.ARGB_8888)
+                    val bc = Canvas(bmp)
+                    val m = Matrix().apply { setScale(scale, scale) } // 변환은 draw에 넘김 (캔버스에 또 걸면 배율이 두 번 적용됨)
+                    for (k in pencils) textured.draw(bc, k.stroke, m)
+                    c.drawBitmap(bmp, null, dst, bmpPaint)
+                    bmp.recycle()
+                }
+                for (t in p.texts) drawTextBox(c, t) // 글자로 들어감 → 선택·검색 가능
                 for (t in p.tapes) drawTape(c, t)
-                c.restore()
             }
 
-            val page = doc.startPage(PdfDocument.PageInfo.Builder(pw, ph, i + 1).create())
-            page.canvas.drawBitmap(bmp, null, RectF(0f, 0f, pw.toFloat(), ph.toFloat()), bmpPaint)
             doc.finishPage(page)
-            bmp.recycle()
             progress(i + 1)
         }
         doc.writeTo(out)

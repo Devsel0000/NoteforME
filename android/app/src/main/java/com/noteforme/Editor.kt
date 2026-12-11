@@ -194,7 +194,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.ink.brush.StockTextureBitmapStore
 import kotlinx.coroutines.withContext
 
-private val PaperInk = Color(0xFF1C1C1E) // 글상자 글씨. 종이가 늘 흰색이라 고정
+private val PaperInk = Color(0xFF1C1C1E) // 글상자 글씨. 야간 모드에서는 TextBoxView가 nightColor로 바꿔 보여 줌
 private val Swatches = listOf(0xFF1C1C1E, 0xFF1A3A8A, 0xFF3048C4, 0xFFD63B2F, 0xFF2E8B6E, 0xFFD9772B, 0xFFFFD600, 0xFF8E5BD0, 0xFFFFFFFF, 0xFF7A7A80)
     .map { it.toInt() }
 val BACKGROUNDS = listOf("plain" to "무지", "lined" to "줄", "grid" to "모눈", "dots" to "점")
@@ -220,26 +220,11 @@ class PdfDoc(file: File) {
 
     val pageCount: Int get() = renderer.pageCount
 
-    // LRU 캐시: 최대 18페이지 분량의 저화질 베이스 프리뷰 유지 (메모리 절감 + 빠른 페이지 넘김 유지)
-    private val baseCache = object : LruCache<Int, Bitmap>(18) {
-        override fun entryRemoved(evicted: Boolean, key: Int, oldValue: Bitmap, newValue: Bitmap?) {
-            // UI 스레드와의 경합 방지를 위해 캐시 방출 시 즉시 recycle하지 않고 GC가 네이티브 메모리를 안전하게 회수하도록 둠
-        }
-    }
-
     // 페이지 목록 시트용 작은 PDF 썸네일 캐시 (스크롤 재진입 시 0ms 표시)
     private val thumbCache = object : LruCache<Int, Bitmap>(32) {}
 
     private val tilePending = java.util.concurrent.atomic.AtomicInteger(0)
     val hasTileWork: Boolean get() = tilePending.get() > 0
-
-    fun getCachedBase(page: Int): Bitmap? = synchronized(baseCache) {
-        baseCache.get(page)?.takeUnless { it.isRecycled }
-    }
-
-    fun putCachedBase(page: Int, bmp: Bitmap) = synchronized(baseCache) {
-        if (!bmp.isRecycled) baseCache.put(page, bmp)
-    }
 
     suspend fun render(page: Int, region: RectF, scale: Float): Bitmap? = withContext(thread) {
         if (!coroutineContext.isActive) return@withContext null
@@ -284,19 +269,8 @@ class PdfDoc(file: File) {
         return bmp
     }
 
-    suspend fun getOrRenderBase(page: Int, pageWidth: Float, pageHeight: Float, targetWidth: Float = 420f): Bitmap? {
-        getCachedBase(page)?.let { return it }
-        val scale = (targetWidth / pageWidth).coerceAtMost(1.6f)
-        val bmp = render(page, RectF(0f, 0f, pageWidth, pageHeight), scale) ?: return null
-        putCachedBase(page, bmp)
-        return bmp
-    }
-
     fun close() {
         thread.executor.execute {
-            synchronized(baseCache) {
-                baseCache.evictAll()
-            }
             synchronized(thumbCache) {
                 thumbCache.evictAll()
             }
@@ -859,7 +833,9 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             override fun onStrokesFinished(strokes: Map<InProgressStrokeId, Stroke>) {
                 for ((id, s) in strokes) {
                     val (page, pen) = strokeInfo.remove(id) ?: continue
-                    val raw = Ink(s, pen.family, pen.under)
+                    // 야간 모드에서 바꿔 그린 색을 원래 펜 색으로 되돌려 저장 (저장되는 색은 야간 모드와 무관)
+                    val orig = if (s.brush.colorIntArgb != pen.color) s.copy(s.brush.copyWithColorIntArgb(pen.color)) else s
+                    val raw = Ink(orig, pen.family, pen.under)
                     val rulerSnapped = if (showRuler) {
                         val m = pageToScreen(page)
                         val invM = Matrix().apply { m.invert(this) }
@@ -991,7 +967,8 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                         val (page) = hitResult
                         val pen = pens[(tool as Tool.P).i]
                         val toPage = Matrix().also { pageToScreen(page).invert(it) }
-                        strokeId = inkView.startStroke(ev, penId, pen.brush(), toPage, Matrix()).also { strokeInfo[it] = page to pen }
+                        val brush = if (nightMode) pen.copy(color = nightColor(pen.color)).brush() else pen.brush() // 완료된 획의 야간 필터와 같은 색으로
+                        strokeId = inkView.startStroke(ev, penId, brush, toPage, Matrix()).also { strokeInfo[it] = page to pen }
                         holdX = curX; holdY = curY; holdAt = ev.eventTime
                     }
                     !blockFingers -> resetGesture(ev, -1)
@@ -1039,7 +1016,9 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                             rulerLockedEdge = 0
                         }
                     }
-                    strokeId?.let { inkView.addToStroke(ev, penId, it, predictor.predict()) }
+                    // 자에 붙어 있는 동안은 예측 안 함: 예측기는 자에 맞추기 전 좌표를 기록해서 꼬리가 자 밖으로 튐
+                    val prediction = if (showRuler && rulerLockedEdge != 0) null else predictor.predict()
+                    strokeId?.let { inkView.addToStroke(ev, penId, it, prediction) }
                     if (erased != null) {
                         for (h in 0 until ev.historySize) eraseAt(ev.getHistoricalX(pi, h), ev.getHistoricalY(pi, h))
                         eraseAt(ev.getX(pi), ev.getY(pi))
@@ -1483,13 +1462,9 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     private val handlePaint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val eraserPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2.5f; color = 0xCC555555.toInt() }
 
-    // 야간 독서/필기 모드: 흰색 종이는 차콜로, 인쇄된 검은 글씨는 미색으로 지능형 반전
-    private val invertColorFilter = ColorMatrixColorFilter(ColorMatrix(floatArrayOf(
-        -0.85f, 0f, 0f, 0f, 230f,
-        0f, -0.85f, 0f, 0f, 230f,
-        0f, 0f, -0.85f, 0f, 230f,
-        0f, 0f, 0f, 1f, 0f
-    )))
+    // 야간 독서/필기 모드: 밝기만 뒤집음(NIGHT_MATRIX). PDF 바탕, 종이 무늬, 필기 레이어에 같은 필터
+    private val invertColorFilter = ColorMatrixColorFilter(ColorMatrix(NIGHT_MATRIX))
+    private val nightLayerPaint = Paint().apply { colorFilter = invertColorFilter }
     private val searchHlPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0x66FFD600.toInt(); style = Paint.Style.FILL }
     private val searchBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xFFFF9800.toInt(); style = Paint.Style.STROKE; strokeWidth = 2f }
     var imageTick by mutableIntStateOf(0)
@@ -1514,6 +1489,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         edgePaint.color = if (night) 0x33FFFFFF.toInt() else 0x22000000
         skeletonPaint.color = if (night) 0x1AFFFFFF.toInt() else 0x0A000000
         bmpPaint.colorFilter = if (night) invertColorFilter else null
+        eraserPaint.color = if (night) 0xCCAAAAAA.toInt() else 0xCC555555.toInt()
 
         // 1) 종이 + PDF + 배경 무늬
         pages.forEachIndexed { i, p ->
@@ -1535,7 +1511,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                 c.drawRect(dst, pagePaint)
                 val baseBmp = bases[p]
                 if (baseBmp != null) {
-                    c.drawBitmap(baseBmp, null, dst, bmpPaint) // 저해상도 전체 페이지: 선명한 조각이 오기 전까지 빈칸 대신
+                    c.drawBitmap(baseBmp, null, dst, bmpPaint) // 미리 그려 둔 페이지 통째 (현재 배율, 상한 6MP)
                 } else if (p.pdfPage >= 0) {
                     // 베이스가 로드되기 전 극히 짧은 순간(0.01초): 눈부신 완전 백색 대신 은은한 스켈레톤 플레이스홀더
                     val sh = bottom - top
@@ -1558,7 +1534,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             dst.set(l, top, l + p.w * zoom, bottom)
             c.drawRect(dst, edgePaint)
             if (p.bg != "plain" && p.pdfPage < 0) {
-                c.save()
+                if (night) c.saveLayer(l, top, l + p.w * zoom, bottom, nightLayerPaint) else c.save() // 밝은 줄이 어두운 종이에서 눈부시지 않게
                 c.clipRect(l, top, l + p.w * zoom, bottom)
                 c.translate(l, top); c.scale(zoom, zoom)
                 drawPaper(c, p)
@@ -1587,6 +1563,8 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             }
         }
         // 2) 필기는 모든 종이 위에 → 페이지 경계를 넘어간 획이 다음 페이지에 가려지지 않음
+        // 야간 모드: 필기 전체를 한 레이어로 그린 뒤 밝기 반전 필터를 씌움 (획 데이터는 그대로)
+        if (night) c.saveLayer(null, nightLayerPaint)
         pages.forEachIndexed { i, p ->
             val top = tops[i] * zoom + offY
             if (top + p.h * zoom < -viewH || top > 2 * viewH) return@forEachIndexed // 넘친 획까지 고려해 한 화면 여유
@@ -1614,6 +1592,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             for (t in p.tapes) drawTape(c, t)
             c.restore()
         }
+        if (night) c.restore()
         // 3) 올가미 선, 선택 상자
         selPaint.color = accent
         handlePaint.color = accent
@@ -1785,9 +1764,9 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
     }
     // 페이지 목록이 바뀌면(추가/삭제/순서) 보이는 페이지도 바뀜
     // 값을 composition에서 읽으면 끌 때마다 화면 전체가 다시 구성됨 → snapshotFlow로 composition 밖에서 지켜봄
-    // 1) 저화질 베이스 프리뷰 & 앞뒤 페이지 선제적 사전 렌더링 + 주변 이미지 비동기 프리로드
+    // 1) PDF 페이지 통째 선명 렌더링(현재 배율, 앞뒤 3쪽) + 주변 이미지 비동기 프리로드
     LaunchedEffect(Unit) {
-        snapshotFlow { Pair(ed.current, ed.nearPages()) }.collectLatest { (_, nearList) ->
+        snapshotFlow { Triple(ed.zoom, ed.nearPages(), ed.lookaheadPages(radius = 3)) }.collectLatest { (z, nearList, ring) ->
             val near = nearList.toSet()
 
             // 화면 인접 페이지 이미지 비동기 프리로드 (draw 중 UI 스레드 디코딩 차단 방지)
@@ -1803,39 +1782,28 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             }
 
             if (pdf != null) {
-                // A) 이미 캐시에 있는 베이스는 지연 시간 0ms로 즉시 bases에 연결 (하얀 화면 0초!)
-                for (p in near) {
-                    if (p.pdfPage >= 0 && p !in bases) {
-                        pdf.getCachedBase(p.pdfPage)?.let { bases[p] = it }
-                    }
-                }
-
-                // B) 화면 밖으로 멀어진 페이지는 bases 맵에서만 제거 (캐시에는 남아있으므로 되돌아오면 0ms 즉시 표시)
-                val toRemove = bases.keys.filter { it !in near }
-                toRemove.forEach { bases.remove(it) }
-
-                // C) 현재 화면 중심에서 가까운 순서(cur, cur+1, cur-1, ...)대로 선제적 렌더링
-                val queue = ed.lookaheadPages(radius = 3)
-                for (p in queue) {
-                    if (!coroutineContext.isActive) break
-                    // 화면에 보일 고화질 타일 렌더링이 대기 중이면 백그라운드 사전 렌더링은 잠시 양보
-                    if (p !in near) {
-                        while (pdf.hasTileWork && coroutineContext.isActive) delay(35)
-                    }
-                    if (p.pdfPage >= 0 && pdf.getCachedBase(p.pdfPage) == null) {
-                        val bmp = pdf.getOrRenderBase(p.pdfPage, p.w, p.h, 420f)
-                        if (bmp != null && p in near) {
-                            bases[p] = bmp
-                        }
-                        if (p !in near) delay(25)
-                    }
-                    yield() // 타일 렌더링이나 다른 작업에 스케줄링 양보
+                // 범위: 화면 앞뒤 2쪽 + 현재 쪽 앞뒤 3쪽. 멀어진 쪽은 버림(recycle은 GC에 맡김: 그리는 중일 수 있음)
+                val keep = near + ring
+                bases.keys.filter { it !in keep }.forEach { bases.remove(it) }
+                if (bases.isNotEmpty()) delay(100) // 확대/축소 중에는 매 프레임 다시 그리지 않게. 처음 열 때는 바로
+                // ponytail: 쪽당 6MP(약 24MB) 상한 → 7쪽이면 최대 약 170MB. 가로 화면 꽉 찬 폭 등에서는
+                // 상한에 걸려 약간 흐려지고, 멈추면 아래 2)의 타일이 화면 부분만 원본 배율로 덮음
+                fun scaleFor(p: Page) = minOf(z, sqrt(6_000_000f / (p.w * p.h)))
+                for (p in (ring + nearList).distinct()) { // ring은 현재 쪽부터 가까운 순서
+                    if (p.pdfPage < 0) continue
+                    val s = scaleFor(p)
+                    val have = bases[p]
+                    if (have != null && abs(have.width - p.w * s) <= p.w * s * 0.08f) continue // 이미 이 배율로 있음
+                    // 화면에 보일 타일이 기다리면 화면 밖 쪽은 양보
+                    if (p !in near) while (pdf.hasTileWork) delay(35)
+                    pdf.render(p.pdfPage, RectF(0f, 0f, p.w, p.h), s)?.let { bases[p] = it }
+                    yield()
                 }
             }
         }
     }
 
-    // 2) 고화질 타일 렌더링: 스크롤이 멈췄을 때만 실행하여 베이스 렌더링을 방해하지 않음 (전체 리스트 복사 없이 경량 키 비교)
+    // 2) 고화질 타일: 1)의 통째 렌더링이 화면 배율보다 낮을 때(크게 확대, 상한에 걸린 쪽)만 보이는 부분을 원본 배율로
     if (pdf != null) LaunchedEffect(Unit) {
         snapshotFlow {
             TileViewportKey(ed.zoom, ed.offX, ed.offY, ed.viewW, ed.viewH, ed.pages.size, ed.spread, ed.version)
@@ -1843,6 +1811,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             delay(120) // 움직임이 멈추면 선명한 타일 렌더링
             val z = ed.zoom
             val newTiles = ed.visiblePdfRegions().mapNotNull { (p, r) ->
+                if ((bases[p]?.width ?: 0) >= p.w * z * 0.95f) return@mapNotNull null // 통째 렌더링으로 충분
                 pdf.renderTile(p.pdfPage, r, z)?.let { bmp -> Tile(p, r, bmp) }
             }
             tiles = newTiles
@@ -4172,12 +4141,13 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
     val fontFam = AppFonts.composeFamily(t.fontFamily)
     val weight = if (t.bold) FontWeight.Bold else FontWeight.Normal
     val fontStyle = if (t.italic) FontStyle.Italic else FontStyle.Normal
+    val pad = with(d) { (4f * z).toDp() } // 안쪽 여백: 내보내기(drawTextBox)의 4pt와 같게 배율에 비례
     val style = TextStyle(
         fontSize = with(d) { (t.size * z).toSp() },
         fontFamily = fontFam,
         fontWeight = weight,
         fontStyle = fontStyle,
-        color = PaperInk
+        color = if (ed.nightMode) Color(nightColor(PaperInk.toArgb())) else PaperInk // 저장·내보내기 색은 그대로
     )
     if (ed.tool != Tool.Text || ed.readOnly) {
         Text(
@@ -4185,7 +4155,7 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
             Modifier
                 .offset { IntOffset(((ed.left(p) + t.x) * ed.zoom + ed.offX).roundToInt(), ((ed.top(p) + t.y) * ed.zoom + ed.offY).roundToInt()) }
                 .width(with(d) { (t.w * z).toDp() })
-                .padding(4.dp),
+                .padding(pad),
             style = style
         )
         return
@@ -4200,7 +4170,7 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
     Box(pos) {
         Column {
             Box(
-                Modifier.fillMaxWidth().height(14.dp).background(if (focused) pal.accent else Color(0x22000000), RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                Modifier.fillMaxWidth().height(14.dp).background(if (focused) pal.accent else if (ed.nightMode) Color(0x33FFFFFF) else Color(0x22000000), RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
                     .pointerInput(t) {
                         detectDragGestures(
                             onDragStart = { dragStart = floatArrayOf(t.x, t.y, t.w) },
@@ -4210,7 +4180,8 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
             )
             BasicTextField(
                 t.text, { t.text = it; ed.changed() },
-                Modifier.fillMaxWidth().background(Color(0x08000000)).border(1.dp, if (focused) pal.accent else Color(0x33000000)).padding(4.dp)
+                Modifier.fillMaxWidth().background(Color(0x08000000)).border(1.dp, if (focused) pal.accent else if (ed.nightMode) Color(0x44FFFFFF) else Color(0x33000000))
+                    .padding(pad)
                     .focusRequester(fr)
                     .onFocusChanged {
                         if (it.isFocused && !focused) { before = t.text; ed.editing = p to t; ed.reveal() }
@@ -4218,6 +4189,7 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
                         focused = it.isFocused
                     },
                 textStyle = style,
+                cursorBrush = SolidColor(pal.accent), // 기본 검정 커서는 야간 종이에서 안 보임
             )
         }
         Box(

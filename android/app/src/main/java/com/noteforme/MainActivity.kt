@@ -119,6 +119,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        S.res = resources
         AppFonts.setResources(resources)
         // 무거운 텍스처/폰트 초기화는 백그라운드에서 워밍업하여 초기 화면 진입 지연을 없앰
         lifecycleScope.launch(Dispatchers.Default) {
@@ -209,7 +210,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
             for (u in uris) try {
                 store.importDocument(ctx.contentResolver, u, displayName(ctx, u), folder)
             } catch (e: Exception) {
-                snack.show("문서를 열 수 없습니다: ${e.message}", error = true)
+                snack.show(S.get(R.string.lib_can_t_open_the, e.message), error = true)
             }
         }
     }
@@ -220,9 +221,9 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 ctx.contentResolver.openOutputStream(uri)!!.use { store.exportBackup(it) }
-                withContext(Dispatchers.Main) { snack.show("전체 데이터를 성공적으로 백업했습니다.") }
+                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_all_data_was_backed)) }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { snack.show("백업 실패: ${e.message}", error = true) }
+                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_backup_failed, e.message), error = true) }
             }
         }
     }
@@ -231,9 +232,9 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val (added, updated) = ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) }
-                withContext(Dispatchers.Main) { snack.show("복원했습니다: 노트 ${added}개 추가, ${updated}개 갱신") }
+                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_restored_note_s_added, added, updated)) }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { snack.show("복원 실패: ${e.message}", error = true) }
+                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_restore_failed, e.message), error = true) }
             }
         }
     }
@@ -289,14 +290,14 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                     modifier = Modifier.weight(1f)
                 )
                 if (onClose != null) {
-                    IconBtn(Ico.CLOSE, "사이드바 닫기", onClose, modifier = Modifier.size(36.dp), tint = pal.muted, size = Dim.iconMedium)
+                    IconBtn(Ico.CLOSE, S.get(R.string.lib_close_sidebar), onClose, modifier = Modifier.size(36.dp), tint = pal.muted, size = Dim.iconMedium)
                 }
             }
 
             // 폴더를 길게 눌러 끌기: 다른 폴더 위/아래 가장자리 = 그 앞/뒤, 가운데 = 그 안, "모든 노트" = 최상위
             val target = if (dragId != null) dropTarget() else null
             FolderRow(
-                "모든 노트", Ico.NOTES, liveCount, folder == null, 0, null, {},
+                S.get(R.string.lib_all_notes), Ico.NOTES, liveCount, folder == null, 0, null, {},
                 Modifier.onGloballyPositioned { rows[ALL] = it.boundsInRoot() },
                 hint = if (dragId != null && target != null && target.first == null) 0 else null,
             ) {
@@ -304,8 +305,8 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                 if (isPortrait) sidebarOpen = false
             }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("폴더", Modifier.weight(1f), fontSize = Type.caption, color = pal.muted, fontWeight = FontWeight.SemiBold)
-                IconBtn(Ico.PLUS, "폴더 만들기", { createIn(null) }, Modifier.size(36.dp), tint = pal.muted, size = Dim.iconMedium)
+                Text(S.get(R.string.lib_folders), Modifier.weight(1f), fontSize = Type.caption, color = pal.muted, fontWeight = FontWeight.SemiBold)
+                IconBtn(Ico.PLUS, S.get(R.string.lib_new_folder), { createIn(null) }, Modifier.size(36.dp), tint = pal.muted, size = Dim.iconMedium)
             }
             // 폴더 트리: 접기/펴기 지원
             for ((f, depth) in store.tree(collapsed = collapsedFolders)) {
@@ -335,8 +336,8 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                     if (isPortrait) sidebarOpen = false
                 }
             }
-            if (store.folders.isEmpty()) DashedButton("새 폴더 만들기", Ico.FOLDER_PLUS, Modifier.fillMaxWidth().padding(top = 4.dp)) { createIn(null) }
-            FolderRow("휴지통", Ico.TRASH, store.trashedNotes.size, inTrash, 0, null, {}, Modifier.padding(top = 12.dp)) {
+            if (store.folders.isEmpty()) DashedButton(S.get(R.string.lib_create_a_new_folder), Ico.FOLDER_PLUS, Modifier.fillMaxWidth().padding(top = 4.dp)) { createIn(null) }
+            FolderRow(S.get(R.string.lib_trash), Ico.TRASH, store.trashedNotes.size, inTrash, 0, null, {}, Modifier.padding(top = 12.dp)) {
                 folder = TRASH
                 if (isPortrait) sidebarOpen = false
             }
@@ -347,7 +348,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 LineIcon(Ico.DOWNLOAD, pal.accent, size = Dim.iconMedium)
-                Text("데이터 백업 및 복원", fontSize = Type.body, fontWeight = FontWeight.Medium)
+                Text(S.get(R.string.lib_back_up_and_restore), fontSize = Type.body, fontWeight = FontWeight.Medium)
             }
         }
     }
@@ -384,7 +385,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             // 사이드바 토글 버튼 (폴더 아이콘)
-                            IconBtn(Ico.FOLDER, "폴더 목록 열기", { sidebarOpen = true },
+                            IconBtn(Ico.FOLDER, S.get(R.string.lib_open_folder_list), { sidebarOpen = true },
                                 modifier = Modifier.size(42.dp).clip(RoundedCornerShape(Radius.medium)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(Radius.medium)),
                                 tint = pal.accent)
 
@@ -394,10 +395,10 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     LineIcon(Ico.BACK, pal.muted, size = 14.dp)
-                                    Text(store.path(cur.parentId).ifEmpty { "모든 노트" }, fontSize = Type.caption, color = pal.muted)
+                                    Text(store.path(cur.parentId).ifEmpty { S.get(R.string.lib_all_notes) }, fontSize = Type.caption, color = pal.muted)
                                 }
                                 Text(
-                                    cur?.name ?: if (inTrash) "휴지통" else "모든 노트",
+                                    cur?.name ?: if (inTrash) S.get(R.string.lib_trash) else S.get(R.string.lib_all_notes),
                                     fontSize = Type.display,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.5).sp,
@@ -417,7 +418,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                             ) {
                                 LineIcon(Ico.PDF, pal.text, size = 17.dp)
                                 Spacer(Modifier.width(6.dp))
-                                Text("가져오기", fontSize = Type.body)
+                                Text(S.get(R.string.lib_import), fontSize = Type.body)
                             }
                             if (!inTrash) Button(
                                 onClick = { open(store.newNote(folder)) },
@@ -427,7 +428,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                             ) {
                                 LineIcon(Ico.PLUS, LocalContentColor.current, size = 17.dp, weight = 2.2f)
                                 Spacer(Modifier.width(6.dp))
-                                Text("새 노트", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                                Text(S.get(R.string.lib_new_note), fontSize = Type.body, fontWeight = FontWeight.SemiBold)
                             }
                         }
 
@@ -443,9 +444,9 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 LineIcon(Ico.BACK, pal.muted, size = Dim.iconSmall)
-                                Text(store.path(cur.parentId).ifEmpty { "모든 노트" }, fontSize = Type.body, color = pal.muted)
+                                Text(store.path(cur.parentId).ifEmpty { S.get(R.string.lib_all_notes) }, fontSize = Type.body, color = pal.muted)
                             }
-                            Text(cur?.name ?: if (inTrash) "휴지통" else "모든 노트", fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text(cur?.name ?: if (inTrash) S.get(R.string.lib_trash) else S.get(R.string.lib_all_notes), fontSize = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                         SearchField(query, { query = it }, Modifier.width(260.dp))
                         if (inTrash) EmptyTrashButton(store)
@@ -456,12 +457,12 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                         ) {
                             LineIcon(Ico.PDF, pal.text, size = Dim.iconMedium)
                             Spacer(Modifier.width(8.dp))
-                            Text("문서 가져오기", fontSize = Type.bodyLarge)
+                            Text(S.get(R.string.lib_import_document), fontSize = Type.bodyLarge)
                         }
                         if (!inTrash) Button(onClick = { open(store.newNote(folder)) }, Modifier.heightIn(min = 44.dp), shape = RoundedCornerShape(Radius.medium)) {
                             LineIcon(Ico.PLUS, LocalContentColor.current, size = Dim.iconMedium, weight = 2.2f)
                             Spacer(Modifier.width(8.dp))
-                            Text("새 노트", fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
+                            Text(S.get(R.string.lib_new_note), fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -480,8 +481,8 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                     Column(Modifier.fillMaxSize(), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         LineIcon(if (query.isEmpty()) Ico.NOTES else Ico.SEARCH, pal.muted, size = 40.dp, weight = 1.4f)
                         Spacer(Modifier.height(12.dp))
-                        Text(if (query.isNotEmpty()) "'$query'에 맞는 노트가 없습니다" else if (inTrash) "휴지통이 비어 있습니다" else "아직 노트가 없습니다", fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
-                        if (query.isEmpty() && !inTrash) Text("새 노트를 만들거나 PDF를 가져와 보세요", fontSize = Type.body, color = pal.muted)
+                        Text(if (query.isNotEmpty()) S.get(R.string.lib_no_notes_match, query) else if (inTrash) S.get(R.string.lib_the_trash_is_empty) else S.get(R.string.lib_no_notes_yet), fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
+                        if (query.isEmpty() && !inTrash) Text(S.get(R.string.lib_create_a_note_or), fontSize = Type.body, color = pal.muted)
                     }
                     return@Box
                 }
@@ -511,13 +512,13 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                                 LineIcon(Ico.FOLDER, pal.accent, size = 24.dp)
                                 Column {
                                     Text(f.name, fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("폴더 ${childFolderCounts[f.id] ?: 0} · 노트 ${folderNoteCounts[f.id] ?: 0}", fontSize = Type.caption, color = pal.muted)
+                                    Text(S.get(R.string.lib_folder_s_note_s, childFolderCounts[f.id] ?: 0, folderNoteCounts[f.id] ?: 0), fontSize = Type.caption, color = pal.muted)
                                 }
                             }
                         }
                         if (folder != null && !inTrash && query.isEmpty()) {
-                            item(key = "newSub") { DashedButton("하위 폴더", Ico.FOLDER_PLUS, Modifier.fillMaxWidth().height(68.dp)) { createIn(folder) } }
-                            item(key = "newNoteInFolder") { DashedButton("새 노트", Ico.PLUS, Modifier.fillMaxWidth().height(68.dp)) { open(store.newNote(folder)) } }
+                            item(key = "newSub") { DashedButton(S.get(R.string.lib_subfolders), Ico.FOLDER_PLUS, Modifier.fillMaxWidth().height(68.dp)) { createIn(folder) } }
+                            item(key = "newNoteInFolder") { DashedButton(S.get(R.string.lib_new_note), Ico.PLUS, Modifier.fillMaxWidth().height(68.dp)) { open(store.newNote(folder)) } }
                             item(key = "gap", span = { GridItemSpan(maxLineSpan) }) { Spacer(Modifier.height(0.dp)) } // 폴더 줄과 노트 줄 분리
                         }
                         items(shown, key = { it.id }) { NoteCard(store, it, inTrash) { if (!inTrash) open(it) } }
@@ -545,7 +546,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
             }
         }
     }
-    if (newFolder) NameDialog(newFolderParent?.let { "하위 폴더 (${store.path(it)} 안)" } ?: "새 폴더", "", { newFolder = false }) {
+    if (newFolder) NameDialog(newFolderParent?.let { S.get(R.string.lib_subfolder_inside, store.path(it)) } ?: S.get(R.string.lib_new_folder_2), "", { newFolder = false }) {
         store.folders += Folder(uid(), it, newFolderParent)
         store.saveIndex()
     }
@@ -579,7 +580,7 @@ private fun FolderRow(
         if (onToggleCollapse != null) {
             Box(
                 Modifier.size(width = 32.dp, height = Dim.touch).clickable(onClick = onToggleCollapse, role = Role.Button)
-                    .semantics { contentDescription = "하위 폴더"; stateDescription = if (isCollapsed) "접힘" else "펼쳐짐" },
+                    .semantics { contentDescription = S.get(R.string.lib_subfolders); stateDescription = if (isCollapsed) S.get(R.string.lib_collapsed) else S.get(R.string.lib_expanded) },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(if (isCollapsed) "▶" else "▼", fontSize = 9.sp, color = pal.muted)
@@ -603,18 +604,18 @@ private fun FolderMenu(f: Folder, store: Store, addSub: () -> Unit) {
     var renaming by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf(false) }
     Box {
-        IconBtn(Ico.MORE, "폴더 메뉴", { menu = true }, Modifier.size(40.dp), tint = pal.muted, weight = 2.6f)
+        IconBtn(Ico.MORE, S.get(R.string.lib_folder_menu), { menu = true }, Modifier.size(40.dp), tint = pal.muted, weight = 2.6f)
         Menu(menu, { menu = false }) {
-            MenuItem("하위 폴더 만들기", Ico.FOLDER_PLUS, onClick = addSub)
-            MenuItem("이름 변경", Ico.EDIT) { renaming = true }
-            MenuItem("이동…", Ico.MOVE) { moving = true }
-            MenuItem("폴더 삭제 (내용은 위로)", Ico.TRASH, danger = true) { store.deleteFolder(f) }
+            MenuItem(S.get(R.string.lib_new_subfolder), Ico.FOLDER_PLUS, onClick = addSub)
+            MenuItem(S.get(R.string.lib_rename), Ico.EDIT) { renaming = true }
+            MenuItem(S.get(R.string.lib_move), Ico.MOVE) { moving = true }
+            MenuItem(S.get(R.string.lib_delete_folder_contents_move), Ico.TRASH, danger = true) { store.deleteFolder(f) }
         }
     }
     if (moving) FolderPicker(
-        store, "'${f.name}' 이동", "최상위", f.parentId, store.subtree(f.id) + f.parentId, "이동", { moving = false },
+        store, S.get(R.string.lib_move_2, f.name), S.get(R.string.lib_top_level), f.parentId, store.subtree(f.id) + f.parentId, S.get(R.string.lib_move_3), { moving = false },
     ) { to -> store.placeFolder(f.id, store.folders.find { it.id == to }, 0) }
-    if (renaming) NameDialog("폴더 이름", f.name, { renaming = false }) { n ->
+    if (renaming) NameDialog(S.get(R.string.lib_folder_name), f.name, { renaming = false }) { n ->
         store.folders[store.folders.indexOfFirst { it.id == f.id }] = f.copy(name = n)
         store.saveIndex()
     }
@@ -667,49 +668,49 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(n.title, fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val folderName = store.path(n.folderId).ifEmpty { "폴더 없음" }
-                Text("$folderName · ${n.pages}쪽 · ${if (trashed) "${(TRASH_DAYS - (System.currentTimeMillis() - n.trashed) / 86_400_000L).coerceAtLeast(0)}일 남음" else DateFormat.getDateInstance(DateFormat.SHORT).format(Date(n.updated))}", fontSize = Type.caption, color = pal.muted, maxLines = 1)
+                val folderName = store.path(n.folderId).ifEmpty { S.get(R.string.lib_no_folder) }
+                Text(S.get(R.string.lib_note_meta, folderName, n.pages, if (trashed) S.get(R.string.lib_day_s_left, (TRASH_DAYS - (System.currentTimeMillis() - n.trashed) / 86_400_000L).coerceAtLeast(0)) else DateFormat.getDateInstance(DateFormat.SHORT).format(Date(n.updated))), fontSize = Type.caption, color = pal.muted, maxLines = 1)
             }
             Box {
-                IconBtn(Ico.MORE, "노트 메뉴", { menu = true }, Modifier.size(44.dp), tint = pal.muted, weight = 2.6f)
+                IconBtn(Ico.MORE, S.get(R.string.lib_note_menu), { menu = true }, Modifier.size(44.dp), tint = pal.muted, weight = 2.6f)
                 Menu(menu, { menu = false }) {
                     if (trashed) {
-                        MenuItem("복원", Ico.UNDO) { store.restore(n) }
-                        MenuItem("영구 삭제", Ico.TRASH, danger = true) { deleting = true }
+                        MenuItem(S.get(R.string.lib_restore), Ico.UNDO) { store.restore(n) }
+                        MenuItem(S.get(R.string.lib_delete_permanently), Ico.TRASH, danger = true) { deleting = true }
                     } else {
-                        MenuItem("이름 변경", Ico.EDIT) { renaming = true }
-                        MenuItem("이동…", Ico.MOVE) { picking = "move" }
-                        MenuItem("복사…", Ico.COPY) { picking = "copy" }
-                        MenuItem("삭제", Ico.TRASH, danger = true) {
+                        MenuItem(S.get(R.string.lib_rename), Ico.EDIT) { renaming = true }
+                        MenuItem(S.get(R.string.lib_move), Ico.MOVE) { picking = "move" }
+                        MenuItem(S.get(R.string.lib_copy), Ico.COPY) { picking = "copy" }
+                        MenuItem(S.get(R.string.lib_delete), Ico.TRASH, danger = true) {
                             store.trash(n)
-                            snack.show("휴지통으로 이동했습니다 (${TRASH_DAYS}일 보관)", actionLabel = "되돌리기") { store.restore(n) }
+                            snack.show(S.get(R.string.lib_moved_to_trash_kept, TRASH_DAYS), actionLabel = S.get(R.string.lib_undo)) { store.restore(n) }
                         }
                     }
                 }
             }
         }
     }
-    if (renaming) NameDialog("노트 이름", n.title, { renaming = false }) { store.update(n.copy(title = it)) }
+    if (renaming) NameDialog(S.get(R.string.lib_note_name), n.title, { renaming = false }) { store.update(n.copy(title = it)) }
     when (picking) {
-        "move" -> FolderPicker(store, "'${n.title}' 이동", "폴더 없음", n.folderId, setOf(n.folderId), "이동", { picking = null }) {
+        "move" -> FolderPicker(store, S.get(R.string.lib_move_2, n.title), S.get(R.string.lib_no_folder), n.folderId, setOf(n.folderId), S.get(R.string.lib_move_3), { picking = null }) {
             store.update(n.copy(folderId = it))
         }
-        "copy" -> FolderPicker(store, "'${n.title}' 복사", "폴더 없음", n.folderId, emptySet(), "여기에 복사", { picking = null }) { to ->
+        "copy" -> FolderPicker(store, S.get(R.string.lib_copy_2, n.title), S.get(R.string.lib_no_folder), n.folderId, emptySet(), S.get(R.string.lib_copy_here), { picking = null }) { to ->
             scope.launch {
                 try {
                     store.copyNote(n, to)
                 } catch (e: Exception) {
-                    snack.show("복사 실패: ${e.message}", error = true)
+                    snack.show(S.get(R.string.lib_copy_failed, e.message), error = true)
                 }
             }
         }
     }
     if (deleting) AlertDialog(
         onDismissRequest = { deleting = false },
-        title = { Text("\"${n.title}\" 영구 삭제") },
-        text = { Text("필기와 가져온 PDF가 모두 지워지고 되살릴 수 없습니다.") },
-        confirmButton = { TextButton(onClick = { deleting = false; store.delete(n) }) { Text("삭제", color = pal.danger) } },
-        dismissButton = { TextButton(onClick = { deleting = false }) { Text("취소") } },
+        title = { Text(S.get(R.string.lib_delete_permanently_2, n.title)) },
+        text = { Text(S.get(R.string.lib_ink_and_the_imported)) },
+        confirmButton = { TextButton(onClick = { deleting = false; store.delete(n) }) { Text(S.get(R.string.lib_delete), color = pal.danger) } },
+        dismissButton = { TextButton(onClick = { deleting = false }) { Text(S.get(R.string.lib_cancel)) } },
     )
 }
 
@@ -727,17 +728,17 @@ private fun PhoneLibrary(
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
             Row(Modifier.fillMaxWidth().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (cur != null || inTrash) IconBtn(Ico.BACK, "뒤로", { setFolder(cur?.parentId) }, size = Dim.iconLarge, weight = 2f)
+                if (cur != null || inTrash) IconBtn(Ico.BACK, S.get(R.string.lib_back), { setFolder(cur?.parentId) }, size = Dim.iconLarge, weight = 2f)
                 Column(Modifier.weight(1f).padding(start = if (cur == null && !inTrash) 4.dp else 0.dp)) {
-                    if (cur != null) Text(store.path(cur.parentId).ifEmpty { "모든 노트" }, fontSize = Type.caption, color = pal.muted, maxLines = 1)
-                    Text(cur?.name ?: if (inTrash) "휴지통" else "NoteforME", fontSize = Type.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (cur != null) Text(store.path(cur.parentId).ifEmpty { S.get(R.string.lib_all_notes) }, fontSize = Type.caption, color = pal.muted, maxLines = 1)
+                    Text(cur?.name ?: if (inTrash) S.get(R.string.lib_trash) else "NoteforME", fontSize = Type.title, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 if (inTrash) EmptyTrashButton(store)
                 else {
-                    IconBtn(Ico.DOWNLOAD, "백업", onBackupClick, size = Dim.iconLarge)
-                    IconBtn(Ico.TRASH, "휴지통", { setFolder(TRASH) }, size = Dim.iconLarge)
+                    IconBtn(Ico.DOWNLOAD, S.get(R.string.lib_backup), onBackupClick, size = Dim.iconLarge)
+                    IconBtn(Ico.TRASH, S.get(R.string.lib_trash), { setFolder(TRASH) }, size = Dim.iconLarge)
                 }
-                IconBtn(if (searching) Ico.CLOSE else Ico.SEARCH, "노트 검색", { searching = !searching; if (!searching) setQuery("") }, size = Dim.iconLarge, state = onOff(searching))
+                IconBtn(if (searching) Ico.CLOSE else Ico.SEARCH, S.get(R.string.lib_search_notes), { searching = !searching; if (!searching) setQuery("") }, size = Dim.iconLarge, state = onOff(searching))
                 if (cur != null) FolderMenu(cur, store) { createIn(cur.id) }
             }
             if (searching) SearchField(query, setQuery, Modifier.fillMaxWidth().padding(vertical = 8.dp))
@@ -751,14 +752,14 @@ private fun PhoneLibrary(
                     LineIcon(Ico.FOLDER, pal.accent, size = Dim.iconSmall)
                     Text(f.name, fontSize = Type.body, maxLines = 1)
                 }
-                if (query.isEmpty() && !inTrash) DashedButton(if (folder == null) "폴더" else "하위 폴더", Ico.FOLDER_PLUS, Modifier.heightIn(min = 36.dp)) { createIn(folder) }
+                if (query.isEmpty() && !inTrash) DashedButton(if (folder == null) S.get(R.string.lib_folders) else S.get(R.string.lib_subfolders), Ico.FOLDER_PLUS, Modifier.heightIn(min = 36.dp)) { createIn(folder) }
             }
             val shown = if (inTrash) store.trashedNotes.filter { it.title.contains(query, ignoreCase = true) }.sortedByDescending { it.trashed }
             else store.live
                 .filter { (query.isNotEmpty() || it.folderId == folder) && it.title.contains(query, ignoreCase = true) }
                 .sortedByDescending { it.updated }
             if (shown.isEmpty()) Text(
-                if (query.isNotEmpty()) "'$query'에 맞는 노트가 없습니다" else if (inTrash) "휴지통이 비어 있습니다" else "노트가 없습니다. 오른쪽 아래 + 로 만들어 보세요",
+                if (query.isNotEmpty()) S.get(R.string.lib_no_notes_match, query) else if (inTrash) S.get(R.string.lib_the_trash_is_empty) else S.get(R.string.lib_no_notes_tap_at),
                 fontSize = Type.body, color = pal.muted, modifier = Modifier.padding(top = 24.dp),
             )
             LazyVerticalGrid(GridCells.Adaptive(150.dp), horizontalArrangement = Arrangement.spacedBy(14.dp), verticalArrangement = Arrangement.spacedBy(18.dp),
@@ -772,12 +773,12 @@ private fun PhoneLibrary(
                     fab = false
                     scope.launch(Dispatchers.IO) { SampleData.create(store, (ctx as MainActivity).getPreferences(Context.MODE_PRIVATE)) }
                 }
-                FabItem("문서 가져오기", Ico.PDF) { fab = false; importPdf() }
-                FabItem("새 노트", Ico.NOTES) { fab = false; open(store.newNote(folder)) }
+                FabItem(S.get(R.string.lib_import_document), Ico.PDF) { fab = false; importPdf() }
+                FabItem(S.get(R.string.lib_new_note), Ico.NOTES) { fab = false; open(store.newNote(folder)) }
             }
             Box(
                 Modifier.size(56.dp).shadow(6.dp, RoundedCornerShape(Radius.large)).background(pal.accent, RoundedCornerShape(Radius.large))
-                    .clip(RoundedCornerShape(Radius.large)).clickable(role = Role.Button) { fab = !fab }.semantics { contentDescription = if (fab) "만들기 메뉴 닫기" else "만들기" },
+                    .clip(RoundedCornerShape(Radius.large)).clickable(role = Role.Button) { fab = !fab }.semantics { contentDescription = if (fab) S.get(R.string.lib_close_create_menu) else S.get(R.string.lib_create) },
                 contentAlignment = Alignment.Center,
             ) { LineIcon(if (fab) Ico.CLOSE else Ico.PLUS, pal.onAccent, size = 24.dp, weight = 2.2f) }
         }
@@ -787,13 +788,13 @@ private fun PhoneLibrary(
 @Composable
 private fun EmptyTrashButton(store: Store) {
     var ask by remember { mutableStateOf(false) }
-    if (store.trashedNotes.isNotEmpty()) TextButton(onClick = { ask = true }) { Text("비우기", color = pal.danger) }
+    if (store.trashedNotes.isNotEmpty()) TextButton(onClick = { ask = true }) { Text(S.get(R.string.lib_empty), color = pal.danger) }
     if (ask) AlertDialog(
         onDismissRequest = { ask = false },
-        title = { Text("휴지통 비우기") },
-        text = { Text("노트 ${store.trashedNotes.size}개가 영구 삭제됩니다.") },
-        confirmButton = { TextButton(onClick = { ask = false; store.emptyTrash() }) { Text("영구 삭제", color = pal.danger) } },
-        dismissButton = { TextButton(onClick = { ask = false }) { Text("취소") } },
+        title = { Text(S.get(R.string.lib_empty_trash)) },
+        text = { Text(S.get(R.string.lib_note_s_will_be, store.trashedNotes.size)) },
+        confirmButton = { TextButton(onClick = { ask = false; store.emptyTrash() }) { Text(S.get(R.string.lib_delete_permanently), color = pal.danger) } },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text(S.get(R.string.lib_cancel)) } },
     )
 }
 
@@ -810,7 +811,7 @@ private fun FabItem(label: String, icon: String, onClick: () -> Unit) {
 }
 
 @Composable
-private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier, hint: String = "노트 검색") {
+private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Modifier, hint: String = S.get(R.string.lib_search_notes)) {
     BasicTextField(
         value, onChange, modifier.height(44.dp), singleLine = true,
         textStyle = TextStyle(fontSize = Type.bodyLarge, color = pal.text), cursorBrush = SolidColor(pal.accent),
@@ -826,7 +827,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
                     if (value.isEmpty()) Text(hint, fontSize = Type.bodyLarge, color = pal.muted)
                     field()
                 }
-                if (value.isNotEmpty()) IconBtn(Ico.CLOSE, "입력 지우기", { onChange("") }, Modifier.size(36.dp), tint = pal.muted, size = Dim.iconSmall)
+                if (value.isNotEmpty()) IconBtn(Ico.CLOSE, S.get(R.string.lib_clear_input), { onChange("") }, Modifier.size(36.dp), tint = pal.muted, size = Dim.iconSmall)
             }
         },
     )
@@ -871,7 +872,7 @@ private fun FolderPicker(
         title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (store.folders.size > 6) SearchField(q, { q = it }, Modifier.fillMaxWidth(), "폴더 검색")
+                if (store.folders.size > 6) SearchField(q, { q = it }, Modifier.fillMaxWidth(), S.get(R.string.lib_search_folders))
                 LazyColumn(Modifier.fillMaxWidth().heightIn(max = 380.dp)) {
                     items(rows, key = { it.first?.id ?: ALL }) { (f, depth) ->
                         val id = f?.id
@@ -891,7 +892,7 @@ private fun FolderPicker(
                                 Modifier.weight(1f), fontSize = Type.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (on) FontWeight.SemiBold else FontWeight.Normal,
                             )
-                            if (id == current) Text("현재 위치", fontSize = Type.caption, color = pal.muted)
+                            if (id == current) Text(S.get(R.string.lib_current_location), fontSize = Type.caption, color = pal.muted)
                             if (on) LineIcon(Ico.CHECK, pal.accent, size = Dim.iconMedium, weight = 2.2f)
                         }
                     }
@@ -899,7 +900,7 @@ private fun FolderPicker(
             }
         },
         confirmButton = { TextButton(onClick = { pick(sel); dismiss() }, enabled = chosen) { Text(confirm) } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("취소") } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(S.get(R.string.lib_cancel)) } },
     )
 }
 
@@ -910,15 +911,15 @@ fun NameDialog(title: String, initial: String, dismiss: () -> Unit, done: (Strin
         onDismissRequest = dismiss,
         title = { Text(title) },
         text = { OutlinedTextField(text, { text = it }, singleLine = true) },
-        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) done(text.trim()); dismiss() }) { Text("확인") } },
-        dismissButton = { TextButton(onClick = dismiss) { Text("취소") } },
+        confirmButton = { TextButton(onClick = { if (text.isNotBlank()) done(text.trim()); dismiss() }) { Text(S.get(R.string.lib_ok)) } },
+        dismissButton = { TextButton(onClick = dismiss) { Text(S.get(R.string.lib_cancel)) } },
     )
 }
 
 private fun displayName(ctx: android.content.Context, uri: Uri): String =
     ctx.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
         if (it.moveToFirst()) it.getString(0) else null
-    } ?: "문서"
+    } ?: S.get(R.string.lib_documents)
 
 @Composable
 private fun BackupRestoreDialog(
@@ -928,12 +929,12 @@ private fun BackupRestoreDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("데이터 전체 백업 및 복원", fontWeight = FontWeight.Bold) },
+        title = { Text(S.get(R.string.lib_back_up_and_restore_2), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("노트, 폴더, 이미지, 가져온 문서를 ZIP 파일 하나로 저장하거나 되살립니다.", fontSize = Type.body, color = pal.muted)
-                Text("백업에 있는 노트를 지금 노트와 합칩니다. 같은 노트는 더 최근에 고친 쪽을 남깁니다.", fontSize = Type.body, color = pal.muted)
-                Text("백업한 뒤에 지운 노트는 복원하면 다시 생깁니다.", fontSize = Type.body, color = pal.danger)
+                Text(S.get(R.string.lib_save_or_restore_notes), fontSize = Type.body, color = pal.muted)
+                Text(S.get(R.string.lib_notes_in_the_backup), fontSize = Type.body, color = pal.muted)
+                Text(S.get(R.string.lib_notes_you_deleted_after), fontSize = Type.body, color = pal.danger)
                 OutlinedButton(
                     onClick = onBackup,
                     modifier = Modifier.fillMaxWidth(),
@@ -941,7 +942,7 @@ private fun BackupRestoreDialog(
                 ) {
                     LineIcon(Ico.DOWNLOAD, pal.accent, size = Dim.iconMedium)
                     Spacer(Modifier.width(8.dp))
-                    Text("전체 데이터 백업 파일 생성 (.zip)", color = pal.text)
+                    Text(S.get(R.string.lib_create_full_backup_file), color = pal.text)
                 }
                 OutlinedButton(
                     onClick = onRestore,
@@ -950,12 +951,12 @@ private fun BackupRestoreDialog(
                 ) {
                     LineIcon(Ico.PDF, pal.accent, size = Dim.iconMedium)
                     Spacer(Modifier.width(8.dp))
-                    Text("백업 파일에서 복원하기 (.zip)", color = pal.text)
+                    Text(S.get(R.string.lib_restore_from_a_backup), color = pal.text)
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("닫기") }
+            TextButton(onClick = onDismiss) { Text(S.get(R.string.lib_close)) }
         }
     )
 }

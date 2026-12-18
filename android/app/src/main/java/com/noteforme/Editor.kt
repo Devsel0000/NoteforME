@@ -384,7 +384,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     var textSize by mutableFloatStateOf(14f)
     var textBold by mutableStateOf(false)
     var textItalic by mutableStateOf(false)
-    var textLineHeight by mutableFloatStateOf(0f)
+    var textLineHeight by mutableFloatStateOf(24f) // 새 글상자 기본 줄 간격 = 줄 노트 바탕줄 간격
     var hideInks by mutableStateOf(false)
     var showRuler by mutableStateOf(false)
     var rulerCenter by mutableStateOf(Offset.Zero)

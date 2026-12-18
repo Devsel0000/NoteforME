@@ -332,7 +332,8 @@ class TextBox(
     x: Float, y: Float, w: Float, text: String, size: Float,
     fontFamily: String = "sans",
     bold: Boolean = false,
-    italic: Boolean = false
+    italic: Boolean = false,
+    lineHeight: Float = 0f
 ) {
     var x by mutableFloatStateOf(x)
     var y by mutableFloatStateOf(y)
@@ -342,6 +343,8 @@ class TextBox(
     var fontFamily by mutableStateOf(fontFamily)
     var bold by mutableStateOf(bold)
     var italic by mutableStateOf(italic)
+    /** 줄 간격(pt). 0이면 글꼴 기본값. 저장 시 0이 아닐 때만 기록해 옛 파일과 호환 */
+    var lineHeight by mutableFloatStateOf(lineHeight)
     var fresh = false // 방금 만들어서 아직 되돌리기 기록 전
 }
 
@@ -659,7 +662,7 @@ class PageSnapshot(
     val tapes: List<TapeSnapshot>,
 )
 class PageImageSnapshot(val file: String, val x: Float, val y: Float, val w: Float, val h: Float, val rot: Float)
-class TextBoxSnapshot(val x: Float, val y: Float, val w: Float, val text: String, val size: Float, val fontFamily: String, val bold: Boolean, val italic: Boolean)
+class TextBoxSnapshot(val x: Float, val y: Float, val w: Float, val text: String, val size: Float, val fontFamily: String, val bold: Boolean, val italic: Boolean, val lineHeight: Float = 0f)
 class TapeSnapshot(val x: Float, val y: Float, val w: Float, val h: Float, val color: Int, val filled: Boolean, val pts: FloatArray)
 
 fun snapshotPages(pages: List<Page>): List<PageSnapshot> = pages.map { p ->
@@ -667,7 +670,7 @@ fun snapshotPages(pages: List<Page>): List<PageSnapshot> = pages.map { p ->
         w = p.w, h = p.h, pdfPage = p.pdfPage, bg = p.bg, grow = p.grow, mark = p.mark,
         inks = p.inks.toList(),
         images = p.images.map { PageImageSnapshot(it.file, it.x, it.y, it.w, it.h, it.rot) },
-        texts = p.texts.mapNotNull { if (it.text.isNotBlank()) TextBoxSnapshot(it.x, it.y, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic) else null },
+        texts = p.texts.mapNotNull { if (it.text.isNotBlank()) TextBoxSnapshot(it.x, it.y, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic, it.lineHeight) else null },
         tapes = p.tapes.map { TapeSnapshot(it.x, it.y, it.w, it.h, it.color, it.filled, it.pts.toFloatArray()) }
     )
 }
@@ -1277,6 +1280,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("w").toFloat(),
         o.getString("text"), o.getDouble("size").toFloat(),
         o.optString("font", "sans"), o.optBoolean("bold", false), o.optBoolean("italic", false),
+        o.optDouble("lh", 0.0).toFloat(),
     )
 
     private fun parseTape(o: JSONObject): Tape {
@@ -1397,6 +1401,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                         w.name("font").value(t.fontFamily)
                         w.name("bold").value(t.bold)
                         w.name("italic").value(t.italic)
+                        if (t.lineHeight > 0f) w.name("lh").value(r2(t.lineHeight))
                         w.endObject()
                     }
                     w.endArray()
@@ -1582,6 +1587,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 put("texts", JSONArray(page.texts.filter { it.text.isNotBlank() }.map {
                     JSONObject().put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("text", it.text).put("size", r2(it.size))
                         .put("font", it.fontFamily).put("bold", it.bold).put("italic", it.italic)
+                        .apply { if (it.lineHeight > 0f) put("lh", r2(it.lineHeight)) }
                 }))
                 put("tapes", JSONArray(page.tapes.map {
                     JSONObject().put("x", r2(it.x)).put("y", r2(it.y)).put("w", r2(it.w)).put("h", r2(it.h)).put("c", it.color).put("f", it.filled)

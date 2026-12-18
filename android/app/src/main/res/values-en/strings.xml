@@ -260,4 +260,7 @@
     <string name="st_notes">[ Notes ]</string>
     <string name="st_summary">[ Summary ]</string>
     <string name="st_today_s_goals_key">Today\'s goals &amp; key to-dos</string>
+    <string name="ed_line_spacing">Line spacing</string>
+    <string name="ed_line_default">Default</string>
+    <string name="ed_line_ruled">Match ruled lines</string>
 </resources>

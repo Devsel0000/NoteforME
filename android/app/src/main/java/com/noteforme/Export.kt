@@ -124,7 +124,12 @@ fun drawTextBox(c: Canvas, t: TextBox) {
         color = 0xFF1C1C1E.toInt()
         AppFonts.applyToPaint(this, t.fontFamily, t.bold, t.italic)
     }
-    val layout = StaticLayout.Builder.obtain(t.text, 0, t.text.length, paint, (t.w - 8).roundToInt().coerceAtLeast(1)).build()
+    val b = StaticLayout.Builder.obtain(t.text, 0, t.text.length, paint, (t.w - 8).roundToInt().coerceAtLeast(1))
+    if (t.lineHeight > 0f) {
+        val fm = paint.fontMetrics
+        b.setLineSpacing(t.lineHeight - (fm.descent - fm.ascent + fm.leading), 1f) // 줄 높이를 정확히 lineHeight로
+    }
+    val layout = b.build()
     c.save()
     c.translate(t.x + 4, t.y + 4)
     layout.draw(c)

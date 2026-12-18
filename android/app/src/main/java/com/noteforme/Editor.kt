@@ -143,7 +143,9 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
@@ -381,6 +383,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     var textSize by mutableFloatStateOf(14f)
     var textBold by mutableStateOf(false)
     var textItalic by mutableStateOf(false)
+    var textLineHeight by mutableFloatStateOf(0f)
     var hideInks by mutableStateOf(false)
     var showRuler by mutableStateOf(false)
     var rulerCenter by mutableStateOf(Offset.Zero)
@@ -525,7 +528,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         val m = Matrix()
         val copiedInks = s.inks.map { it.transformed(m, 1f) }
         val copiedTexts = s.texts.map {
-            TextBox(it.x, it.y, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic)
+            TextBox(it.x, it.y, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic, it.lineHeight)
         }
         val copiedImages = s.images.map {
             PageImage(it.file, it.x, it.y, it.w, it.h, it.rot)
@@ -549,7 +552,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
 
         val newInks = clip.inks.map { it.transformed(m, 1f) }
         val newTexts = clip.texts.map {
-            TextBox(it.x + dx, it.y + dy, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic)
+            TextBox(it.x + dx, it.y + dy, it.w, it.text, it.size, it.fontFamily, it.bold, it.italic, it.lineHeight)
         }
         val newImages = clip.images.map {
             PageImage(it.file, it.x + dx, it.y + dy, it.w, it.h, it.rot)
@@ -1260,7 +1263,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     // --- 글상자 ---
     private fun addText(x: Float, y: Float) {
         val (p, px, py) = hit(x, y) ?: return
-        val t = TextBox(px, py, (p.w - px).coerceIn(60f, 260f), "", textSize, textFontFamily, textBold, textItalic)
+        val t = TextBox(px, py, (p.w - px).coerceIn(60f, 260f), "", textSize, textFontFamily, textBold, textItalic, textLineHeight)
         t.fresh = true
         p.texts += t
         focusText = t
@@ -3732,6 +3735,12 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
     var curSize by remember(curEditing) { mutableFloatStateOf(curEditing?.size ?: ed.textSize) }
     var curBold by remember(curEditing) { mutableStateOf(curEditing?.bold ?: ed.textBold) }
     var curItalic by remember(curEditing) { mutableStateOf(curEditing?.italic ?: ed.textItalic) }
+    var curLine by remember(curEditing) { mutableFloatStateOf(curEditing?.lineHeight ?: ed.textLineHeight) }
+    fun applyLine(lh: Float) {
+        curLine = lh
+        ed.textLineHeight = lh
+        curEditing?.let { it.lineHeight = lh; ed.changed() }
+    }
 
     fun applySettings(font: String, size: Float, bold: Boolean, italic: Boolean) {
         curFont = font; curSize = size; curBold = bold; curItalic = italic
@@ -3825,7 +3834,32 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
             )
         }
 
-        // 4. 미리보기
+        // 4. 줄 간격 (0 = 글꼴 기본, 24 = 줄 노트 바탕줄 간격)
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(S.get(R.string.ed_line_spacing), fontSize = Type.caption, color = pal.muted)
+                Text(if (curLine <= 0f) S.get(R.string.ed_line_default) else "${curLine.roundToInt()}pt", fontSize = Type.caption, fontWeight = FontWeight.Bold, color = pal.accent)
+            }
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                for ((lbl, v) in listOf(S.get(R.string.ed_line_default) to 0f, S.get(R.string.ed_line_ruled) to 24f)) {
+                    val sel = curLine == v
+                    Box(
+                        Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(Radius.small))
+                            .background(if (sel) pal.accentSoft else pal.bg)
+                            .border(1.dp, if (sel) pal.accent else pal.line, RoundedCornerShape(Radius.small))
+                            .clickable(role = Role.Button) { applyLine(v) },
+                        contentAlignment = Alignment.Center
+                    ) { Text(lbl, fontSize = Type.body, color = if (sel) pal.accent else pal.text, fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal) }
+                }
+            }
+            Slider(
+                value = if (curLine <= 0f) (curSize * 1.3f).coerceIn(8f, 72f) else curLine,
+                onValueChange = { applyLine(it.roundToInt().toFloat()) },
+                valueRange = 8f..72f
+            )
+        }
+
+        // 5. 미리보기
         Box(
             Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.small))
                 .background(pal.bg).padding(horizontal = 10.dp),
@@ -4280,6 +4314,8 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
         fontFamily = fontFam,
         fontWeight = weight,
         fontStyle = fontStyle,
+        lineHeight = if (t.lineHeight > 0f) with(d) { (t.lineHeight * z).toSp() } else TextUnit.Unspecified,
+        lineHeightStyle = LineHeightStyle(LineHeightStyle.Alignment.Top, LineHeightStyle.Trim.None), // 남는 높이는 줄 아래로 (내보내기와 같은 방식)
         color = if (ed.nightMode) Color(nightColor(PaperInk.toArgb())) else PaperInk // 저장·내보내기 색은 그대로
     )
     if (ed.tool != Tool.Text || ed.readOnly) {

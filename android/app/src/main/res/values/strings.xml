@@ -260,4 +260,7 @@
     <string name="st_notes">【 필기 내용 】</string>
     <string name="st_summary">【 요약 (Summary) 】</string>
     <string name="st_today_s_goals_key">오늘의 목표 &amp; 핵심 할 일</string>
+    <string name="ed_line_spacing">줄 간격</string>
+    <string name="ed_line_default">기본</string>
+    <string name="ed_line_ruled">바탕줄 맞춤</string>
 </resources>

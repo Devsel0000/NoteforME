@@ -120,6 +120,7 @@ val DEFAULT_PENS = listOf(
     Pen("연두 형광펜", "hl", 0x807CE0A3.toInt(), 12f, true, 0f),
 )
 
+@SuppressLint("RestrictedApi") // androidx.ink 내부용 텍스처 저장소: 공개 API로는 연필 질감을 못 넣음
 object InkTextures {
     @Volatile private var store: StockTextureBitmapStore? = null
     const val PENCIL_TEXTURE_ID = "noteforme:sketch_pencil"
@@ -982,16 +983,20 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     fun exportBackup(out: OutputStream) = synchronized(this) {
         ZipOutputStream(out.buffered()).use { zos ->
             // 1. index.json
-            if (index.baseFile.exists()) {
-                zos.putNextEntry(ZipEntry("index.json"))
-                index.baseFile.inputStream().use { it.copyTo(zos) }
-                zos.closeEntry()
+            synchronized(indexLock) { // 저장 중인 반쪽 파일이 백업에 들어가지 않게 (노트도 아래에서 같은 방식)
+                if (index.baseFile.exists()) {
+                    zos.putNextEntry(ZipEntry("index.json"))
+                    index.baseFile.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
             }
             // 2. notes 디렉토리
             notesDir.listFiles()?.filter { it.isFile && it.name.endsWith(".json") }?.forEach { f ->
-                zos.putNextEntry(ZipEntry("notes/${f.name}"))
-                f.inputStream().use { it.copyTo(zos) }
-                zos.closeEntry()
+                synchronized(notesDir) {
+                    zos.putNextEntry(ZipEntry("notes/${f.name}"))
+                    f.inputStream().use { it.copyTo(zos) }
+                    zos.closeEntry()
+                }
             }
             // 3. pdfs 디렉토리
             pdfDir.listFiles()?.filter { it.isFile && it.name.endsWith(".pdf") }?.forEach { f ->
@@ -1113,6 +1118,9 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val success = withContext(Dispatchers.IO) {
             try {
                 tempPdf.outputStream().use { out -> DocumentConverter.convertToPdf(resolver, uri, fileName, out) }
+            } catch (e: OutOfMemoryError) { // 아주 큰 문서: 앱이 꺼지지 않고 오류 알림
+                tempPdf.delete()
+                throw IllegalStateException("문서가 너무 커서 변환할 수 없습니다")
             } catch (e: Exception) {
                 tempPdf.delete()
                 throw e
@@ -1125,7 +1133,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val pages = withContext(Dispatchers.IO) { readPdfPages(tempPdf) }
         val noteTitle = fileName.substringBeforeLast(".").ifEmpty { "문서" }
         val meta = create(noteTitle, folderId, pdfId, pages)
-        withContext(Dispatchers.IO) { writeThumb(meta, pages[0]) }
+        withContext(Dispatchers.IO) { runCatching { writeThumb(meta, pages[0]) } } // 썸네일 실패로 이미 만든 노트를 오류로 알리지 않음(다시 가져오면 중복 노트)
         thumbTick++
         return meta
     }
@@ -1135,11 +1143,17 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val f = File(pdfDir, "$pdfId.pdf")
         val pages = withContext(Dispatchers.IO) {
             // 원본 파일을 그대로 보관 → 화면 배율에 맞춰 매번 다시 렌더링
-            resolver.openInputStream(uri)!!.use { i -> f.outputStream().use { i.copyTo(it) } }
+            try {
+                val input = resolver.openInputStream(uri) ?: error("파일을 읽을 수 없음")
+                input.use { i -> f.outputStream().use { i.copyTo(it) } }
+            } catch (e: Exception) {
+                f.delete() // 복사 도중 실패(저장 공간 부족 등): 반쪽 파일이 pdfs/에 남지 않게
+                throw e
+            }
             readPdfPages(f)
         }
         val meta = create(title, folderId, pdfId, pages)
-        withContext(Dispatchers.IO) { writeThumb(meta, pages[0]) }
+        withContext(Dispatchers.IO) { runCatching { writeThumb(meta, pages[0]) } }
         thumbTick++
         return meta
     }
@@ -1182,7 +1196,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val pdfId = meta.pdfId?.let { uid() }
         withContext(Dispatchers.IO) {
             if (pdfId != null) File(pdfDir, "${meta.pdfId}.pdf").copyTo(File(pdfDir, "$pdfId.pdf"))
-            noteFile(meta.id).baseFile.copyTo(noteFile(id).baseFile)
+            synchronized(notesDir) { noteFile(meta.id).baseFile.copyTo(noteFile(id).baseFile) } // 저장과 같은 잠금: 쓰는 도중의 반쪽 파일을 복사하지 않게
             thumbFile(meta.id).takeIf { it.exists() }?.copyTo(thumbFile(id))
         }
         val copy = meta.copy(id = id, title = "${meta.title} (사본)", folderId = folderId, updated = System.currentTimeMillis(), pdfId = pdfId)

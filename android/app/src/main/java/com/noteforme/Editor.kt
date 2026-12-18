@@ -823,6 +823,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     private lateinit var predictor: MotionEventPredictor
     private val strokeInfo = HashMap<InProgressStrokeId, Pair<Page, Pen>>()
 
+    @SuppressLint("RestrictedApi") // 연필 질감용 StockTextureBitmapStore (androidx.ink 내부용 API)
     fun attach(v: InProgressStrokesView) {
         inkView = v
         predictor = MotionEventPredictor.newInstance(v)
@@ -1834,6 +1835,8 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             try {
                 ctx.contentResolver.openOutputStream(uri)!!.use { exportPdf(store, meta, ed.pages.toList(), it) { n -> scope.launch(Dispatchers.Main) { exporting = n } } }
                 Toast.makeText(ctx, "PDF로 내보냈습니다", Toast.LENGTH_SHORT).show()
+            } catch (e: OutOfMemoryError) { // 큰 페이지의 비트맵(원본 PDF, 연필): 앱이 꺼지지 않고 오류 알림
+                Toast.makeText(ctx, "내보내기 실패: 메모리가 부족합니다", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(ctx, "내보내기 실패: ${e.message}", Toast.LENGTH_LONG).show()
             }
@@ -1847,6 +1850,8 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             try {
                 val (file, w, h) = store.importImage(ctx.contentResolver, uri)
                 ed.addImage(file, w, h)
+            } catch (e: OutOfMemoryError) {
+                Toast.makeText(ctx, "이미지를 열 수 없습니다: 메모리가 부족합니다", Toast.LENGTH_LONG).show()
             } catch (e: Exception) {
                 Toast.makeText(ctx, "이미지를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
             }

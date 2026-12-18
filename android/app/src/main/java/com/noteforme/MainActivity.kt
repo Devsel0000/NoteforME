@@ -1,5 +1,6 @@
 package com.noteforme
 
+import android.annotation.SuppressLint
 import android.content.res.Configuration
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -165,6 +166,7 @@ private val SUPPORTED_DOC_TYPES = arrayOf("*/*")
 private const val ALL = "" // 사이드바 "모든 노트" 줄
 private const val TRASH = "#trash" // 폴더 자리에 들어가는 휴지통 표시
 
+@SuppressLint("UnusedContentLambdaTargetStateParameter") // 폴더 전환 애니메이션은 장식: 내용은 바깥 상태(shown/subs)를 그대로 읽음
 @Composable
 private fun Library(store: Store, open: (NoteMeta) -> Unit) {
     var folder by remember { mutableStateOf<String?>(null) }

@@ -7,7 +7,6 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.OpenableColumns
 import android.util.Log
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -57,7 +56,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.IconButton
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -70,6 +69,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -172,6 +172,17 @@ private const val TRASH = "#trash" // 폴더 자리에 들어가는 휴지통 �
 @SuppressLint("UnusedContentLambdaTargetStateParameter") // 폴더 전환 애니메이션은 장식: 내용은 바깥 상태(shown/subs)를 그대로 읽음
 @Composable
 private fun Library(store: Store, open: (NoteMeta) -> Unit) {
+    val host = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val snacker = remember { Snacker(host, scope) }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalSnacker provides snacker) { LibraryContent(store, open) }
+        AppSnackHost(host, Modifier.align(Alignment.BottomCenter).padding(bottom = 80.dp)) // 만들기 버튼 위로
+    }
+}
+
+@Composable
+private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
     var folder by remember { mutableStateOf<String?>(null) }
     var collapsedFolders by remember { mutableStateOf(setOf<String>()) }
     var query by remember { mutableStateOf("") }
@@ -191,13 +202,14 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
     val inTrash = folder == TRASH
     LaunchedEffect(store.folders.toList()) { if (folder != null && folder != TRASH && store.folders.none { it.id == folder }) folder = null } // 지워진 폴더
     val ctx = LocalContext.current
+    val snack = LocalSnacker.current
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         scope.launch {
             for (u in uris) try {
                 store.importDocument(ctx.contentResolver, u, displayName(ctx, u), folder)
             } catch (e: Exception) {
-                Toast.makeText(ctx, "문서를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
+                snack.show("문서를 열 수 없습니다: ${e.message}", error = true)
             }
         }
     }
@@ -208,9 +220,9 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 ctx.contentResolver.openOutputStream(uri)!!.use { store.exportBackup(it) }
-                withContext(Dispatchers.Main) { Toast.makeText(ctx, "전체 데이터를 성공적으로 백업했습니다.", Toast.LENGTH_SHORT).show() }
+                withContext(Dispatchers.Main) { snack.show("전체 데이터를 성공적으로 백업했습니다.") }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { Toast.makeText(ctx, "백업 실패: ${e.message}", Toast.LENGTH_LONG).show() }
+                withContext(Dispatchers.Main) { snack.show("백업 실패: ${e.message}", error = true) }
             }
         }
     }
@@ -219,9 +231,9 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
         scope.launch(Dispatchers.IO) {
             try {
                 val (added, updated) = ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) }
-                withContext(Dispatchers.Main) { Toast.makeText(ctx, "복원했습니다: 노트 ${added}개 추가, ${updated}개 갱신", Toast.LENGTH_SHORT).show() }
+                withContext(Dispatchers.Main) { snack.show("복원했습니다: 노트 ${added}개 추가, ${updated}개 갱신") }
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { Toast.makeText(ctx, "복원 실패: ${e.message}", Toast.LENGTH_LONG).show() }
+                withContext(Dispatchers.Main) { snack.show("복원 실패: ${e.message}", error = true) }
             }
         }
     }
@@ -616,6 +628,7 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
     var picking by remember { mutableStateOf<String?>(null) } // "move" / "copy"
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
+    val snack = LocalSnacker.current
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // ponytail: 썸네일 대신 자리표시. 첫 페이지 미리보기는 노트 저장 시 작은 PNG로 남기면 됨
         val cachedThumb = remember(n.id, n.updated, store.thumbTick) {
@@ -669,7 +682,7 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
                         MenuItem("복사…", Ico.COPY) { picking = "copy" }
                         MenuItem("삭제", Ico.TRASH, danger = true) {
                             store.trash(n)
-                            Toast.makeText(ctx, "휴지통으로 옮겼습니다 (${TRASH_DAYS}일 보관)", Toast.LENGTH_SHORT).show()
+                            snack.show("휴지통으로 이동했습니다 (${TRASH_DAYS}일 보관)", actionLabel = "되돌리기") { store.restore(n) }
                         }
                     }
                 }
@@ -686,7 +699,7 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
                 try {
                     store.copyNote(n, to)
                 } catch (e: Exception) {
-                    Toast.makeText(ctx, "복사 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                    snack.show("복사 실패: ${e.message}", error = true)
                 }
             }
         }

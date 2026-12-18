@@ -25,6 +25,13 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Shapes
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
+import androidx.compose.material3.SnackbarVisuals
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
@@ -67,6 +74,9 @@ import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
 import kotlin.math.max
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 // 시안 "색조와 테마" 보드 그대로. 종이(페이지)는 다크 모드에서도 흰색 유지
 data class Palette(
@@ -157,6 +167,7 @@ object Ico {
     const val ROTATE = "M20 11A8.1 8.1 0 0 0 4.5 9M4 5v4h4M4 13a8.1 8.1 0 0 0 15.5 2M20 19v-4h-4"
     const val DOCK = "M4 4h16a2 2 0 0 1 2 2v12a2 2 0 0 1 -2 2H4a2 2 0 0 1 -2 -2V6a2 2 0 0 1 2 -2M4 9h16"
     const val DOWNLOAD = "M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2M7 11l5 5 5 -5M12 4v12"
+    const val WARN = "M12 3l10 18H2zM12 10v5M12 18h.01"
     const val MOON = "M12 3a9 9 0 1 0 9 9c0 -.46 -.04 -.92 -.1 -1.36a5.389 5.389 0 0 1 -4.4 2.26a5.405 5.405 0 0 1 -5.4 -5.4c0 -1.81 .89 -3.42 2.26 -4.4a8.88 8.88 0 0 0 -1.36 -.1"
 }
 
@@ -195,6 +206,48 @@ object Dim {
     val iconMedium = 18.dp
     val icon = 20.dp
     val iconLarge = 22.dp
+}
+
+// ---------- 알림(스낵바): Toast 대신. 실패는 색뿐 아니라 아이콘+글자로 구분 ----------
+class SnackVisuals(override val message: String, override val actionLabel: String?, val error: Boolean, override val duration: SnackbarDuration) : SnackbarVisuals {
+    override val withDismissAction = false
+}
+
+class Snacker(private val host: SnackbarHostState, private val scope: CoroutineScope) {
+    /** 되돌리기처럼 동작이 있으면 약 5초, 그냥 알림은 기본 길이. 실패는 8초 */
+    fun show(message: String, error: Boolean = false, actionLabel: String? = null, onAction: () -> Unit = {}) {
+        scope.launch {
+            host.currentSnackbarData?.dismiss()
+            val timed = actionLabel != null || error
+            val v = SnackVisuals(message, actionLabel, error, if (timed) SnackbarDuration.Indefinite else SnackbarDuration.Short)
+            val r = if (timed) withTimeoutOrNull(if (actionLabel != null) 5000L else 8000L) { host.showSnackbar(v) } else host.showSnackbar(v)
+            if (r == SnackbarResult.ActionPerformed) onAction()
+        }
+    }
+}
+
+val LocalSnacker = staticCompositionLocalOf<Snacker> { error("LocalSnacker가 제공되지 않았습니다") }
+
+@Composable
+fun AppSnackHost(host: SnackbarHostState, modifier: Modifier = Modifier) {
+    SnackbarHost(host, modifier) { data ->
+        val v = data.visuals as? SnackVisuals
+        val error = v?.error == true
+        val container = if (error) pal.dangerSoft else pal.text
+        val content = if (error) pal.danger else pal.bg
+        val actionColor = if (error) pal.danger else if (pal.dark) LightPalette.accent else DarkPalette.accent
+        Snackbar(
+            modifier = Modifier.padding(12.dp),
+            shape = RoundedCornerShape(Radius.medium),
+            containerColor = container, contentColor = content,
+            action = data.visuals.actionLabel?.let { label -> { TextButton(onClick = { data.performAction() }) { Text(label, color = actionColor, fontWeight = FontWeight.Bold) } } },
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                LineIcon(if (error) Ico.WARN else Ico.CHECK, content, size = Dim.iconMedium, weight = 2.2f)
+                Text(data.visuals.message, fontSize = Type.body)
+            }
+        }
+    }
 }
 
 /** 아이콘만 있는 버튼. label은 TalkBack이 읽는 이름(필수). 토글이면 state로 켜짐/꺼짐을 알린다 */

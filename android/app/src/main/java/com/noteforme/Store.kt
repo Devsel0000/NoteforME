@@ -17,6 +17,7 @@ import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -44,6 +45,7 @@ import java.io.OutputStream
 import java.io.OutputStreamWriter
 import java.util.UUID
 import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
 import java.util.zip.ZipOutputStream
@@ -695,6 +697,8 @@ fun nightColor(argb: Int): Int {
     fun ch(row: Int) = (m[row * 5] * r + m[row * 5 + 1] * g + m[row * 5 + 2] * b + m[row * 5 + 4]).roundToInt().coerceIn(0, 255)
     return (argb and 0xFF000000.toInt()) or (ch(0) shl 16) or (ch(1) shl 8) or ch(2)
 }
+
+enum class SaveStatus { Saved, Saving, Failed }
 
 class BackupMerge(val notes: List<NoteMeta>, val folders: List<Folder>, val fromBackup: Set<String>, val added: Int, val updated: Int)
 
@@ -1425,6 +1429,13 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         }
     }
 
+    // 저장 상태(관찰용): 저장 로직은 그대로 두고 결과만 기록해 화면에 보여 준다
+    var saveStatus by mutableStateOf(SaveStatus.Saved)
+    var lastSavedAt by mutableLongStateOf(0L)
+    private val pendingSaves = AtomicInteger(0)
+    @Volatile private var failedSave: Pair<NoteMeta, List<PageSnapshot>>? = null
+    fun retrySave() { failedSave?.let { writeNoteAndIndexAsync(it.first, it.second) } }
+
     /** 메인 스레드를 멈추지 않고 즉시 스냅샷만 떠서 단일 IO 직렬 큐로 안전하게 저장 */
     fun writeNoteAndIndexAsync(meta: NoteMeta, pagesSnap: List<PageSnapshot>) {
         val i = notes.indexOfFirst { it.id == meta.id }
@@ -1432,9 +1443,15 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val fSnap = folders.toList()
         val nSnap = notes.toList()
         val pSnap = pens.toList()
+        saveStatus = SaveStatus.Saving
+        pendingSaves.incrementAndGet()
         ioSaveScope.launch {
-            runCatching { writeNoteSnapshot(meta, pagesSnap) }
-            runCatching { writeIndexSnapshot(fSnap, nSnap, pSnap) }
+            val ok1 = runCatching { writeNoteSnapshot(meta, pagesSnap) }.isSuccess
+            val ok2 = runCatching { writeIndexSnapshot(fSnap, nSnap, pSnap) }.isSuccess
+            failedSave = if (ok1 && ok2) null else (meta to pagesSnap)
+            if (pendingSaves.decrementAndGet() == 0) {
+                if (failedSave != null) saveStatus = SaveStatus.Failed else { lastSavedAt = System.currentTimeMillis(); saveStatus = SaveStatus.Saved }
+            }
         }
     }
 

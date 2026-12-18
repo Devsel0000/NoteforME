@@ -13,7 +13,6 @@ import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.view.MotionEvent
 import android.view.VelocityTracker
-import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -69,6 +68,8 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Slider
@@ -678,12 +679,21 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         record(Change({ pages.remove(page) }, { pages.add(target.coerceAtMost(pages.size), page) }))
     }
 
-    fun deletePage(p: Page) {
-        if (pages.size == 1) return
+    fun deletePage(p: Page): Change? {
+        if (pages.size == 1) return null
         val at = pages.indexOf(p)
         pages.removeAt(at)
         clearSel()
-        record(Change({ pages.add(at.coerceAtMost(pages.size), p) }, { pages.remove(p) }))
+        val ch = Change({ pages.add(at.coerceAtMost(pages.size), p) }, { pages.remove(p) })
+        record(ch)
+        return ch
+    }
+
+    /** 방금 한 편집(c)이 맨 위 기록일 때만 되돌림. 그 사이 다른 편집이 있으면 하지 않고 false */
+    fun undoIfLast(c: Change): Boolean {
+        if (undos.lastOrNull() !== c) return false
+        undo()
+        return true
     }
 
     fun movePage(p: Page, dir: Int) {
@@ -1663,8 +1673,22 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
+    val host = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+    val snacker = remember { Snacker(host, scope) }
+    Box(Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalSnacker provides snacker) { EditorScreenContent(store, meta0, onBack) }
+        AppSnackHost(host, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp))
+    }
+}
+
+@SuppressLint("ClickableViewAccessibility")
+@OptIn(ExperimentalComposeUiApi::class)
+@Composable
+private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
     var meta by remember { mutableStateOf(meta0) }
     val ctx = LocalContext.current
+    val snack = LocalSnacker.current
     val activity = ctx as MainActivity
     val prefs = remember { activity.getPreferences(Context.MODE_PRIVATE) }
     val ed = remember {
@@ -1757,6 +1781,11 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             saveNowAsync() // 앱을 내릴 때/닫을 때와 같은 직렬 큐 → 늦게 끝난 옛 스냅샷이 새 저장을 덮어쓰지 않음
         }
     }
+    LaunchedEffect(Unit) {
+        snapshotFlow { store.saveStatus }.collectLatest { st ->
+            if (st == SaveStatus.Failed) snack.show("저장하지 못했습니다. 저장 공간을 확인해 주세요", error = true, actionLabel = "다시 시도") { store.retrySave() }
+        }
+    }
     DisposableEffect(Unit) {
         activity.onStopSave = { saveNowAsync(); savePrefs() } // 백그라운드로 갈 때 비동기 저장 (UI 블로킹 없음)
         onDispose { // 뒤로 가기(버튼이든 제스처든)로 닫힐 때
@@ -1839,11 +1868,11 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             exporting = 0
             try {
                 ctx.contentResolver.openOutputStream(uri)!!.use { exportPdf(store, meta, ed.pages.toList(), it) { n -> scope.launch(Dispatchers.Main) { exporting = n } } }
-                Toast.makeText(ctx, "PDF로 내보냈습니다", Toast.LENGTH_SHORT).show()
+                snack.show("PDF로 내보냈습니다")
             } catch (e: OutOfMemoryError) { // 큰 페이지의 비트맵(원본 PDF, 연필): 앱이 꺼지지 않고 오류 알림
-                Toast.makeText(ctx, "내보내기 실패: 메모리가 부족합니다", Toast.LENGTH_LONG).show()
+                snack.show("내보내기 실패: 메모리가 부족합니다", error = true)
             } catch (e: Exception) {
-                Toast.makeText(ctx, "내보내기 실패: ${e.message}", Toast.LENGTH_LONG).show()
+                snack.show("내보내기 실패: ${e.message}", error = true)
             }
             exporting = null
         }
@@ -1856,15 +1885,15 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
                 val (file, w, h) = store.importImage(ctx.contentResolver, uri)
                 ed.addImage(file, w, h)
             } catch (e: OutOfMemoryError) {
-                Toast.makeText(ctx, "이미지를 열 수 없습니다: 메모리가 부족합니다", Toast.LENGTH_LONG).show()
+                snack.show("이미지를 열 수 없습니다: 메모리가 부족합니다", error = true)
             } catch (e: Exception) {
-                Toast.makeText(ctx, "이미지를 열 수 없습니다: ${e.message}", Toast.LENGTH_LONG).show()
+                snack.show("이미지를 열 수 없습니다: ${e.message}", error = true)
             }
         }
     }
 
     Column(Modifier.fillMaxSize().background(pal.editorBg)) {
-        TopBar(ed, meta, compact, onBack = onBack, rename = { renaming = true },
+        TopBar(ed, store, meta, compact, onBack = onBack, rename = { renaming = true },
             pages = { pagePanel = !pagePanel; if (pagePanel) settingsOpen = false },
             settings = { settingsOpen = !settingsOpen; if (settingsOpen) pagePanel = false },
             export = { exportLauncher.launch("${meta.title}.pdf") }, image = { imagePicker.launch("image/*") })
@@ -1965,7 +1994,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
             scope.launch(Dispatchers.IO) {
                 store.savePageAsTemplate(name, targetP)
                 withContext(Dispatchers.Main) {
-                    Toast.makeText(ctx, "'$name' 템플릿이 저장되었습니다", Toast.LENGTH_SHORT).show()
+                    snack.show("'$name' 템플릿이 저장되었습니다")
                 }
             }
         }
@@ -1980,7 +2009,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
                         val at = if (templateInsertIndex in 0..ed.pages.size) templateInsertIndex else ed.pages.size
                         ed.insertPage(at, newPage)
                         ed.animateGoTo(at)
-                        Toast.makeText(ctx, "'${tpl.name}' 페이지가 추가되었습니다", Toast.LENGTH_SHORT).show()
+                        snack.show("'${tpl.name}' 페이지가 추가되었습니다")
                     }
                 }
             },
@@ -2021,6 +2050,7 @@ private fun SelectionActionBar(ed: EditorState, onCrop: (PageImage) -> Unit) {
     val s = ed.sel ?: return
     if (ed.selM != null || ed.readOnly) return
     val ctx = LocalContext.current
+    val snack = LocalSnacker.current
     val selSingleImg = if (s.images.size == 1 && s.inks.isEmpty() && s.texts.isEmpty()) s.images.first() else null
     Row(
         Modifier.offset {
@@ -2052,7 +2082,7 @@ private fun SelectionActionBar(ed: EditorState, onCrop: (PageImage) -> Unit) {
         }
         TextButton(onClick = {
             ed.copySel()
-            Toast.makeText(ctx, "복사되었습니다", Toast.LENGTH_SHORT).show()
+            snack.show("복사되었습니다")
         }) {
             LineIcon(Ico.COPY, pal.text, size = Dim.iconMedium)
             Spacer(Modifier.width(4.dp))
@@ -2492,8 +2522,22 @@ private fun DraggableToolPaletteOverlay(
 }
 
 @Composable
-private fun PageProgressLabel(ed: EditorState) {
-    Text("${ed.current + 1} / ${ed.pages.size}쪽 · 자동 저장", fontSize = Type.caption, color = pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+private fun PageProgressLabel(ed: EditorState, store: Store) {
+    val st = store.saveStatus
+    val failed = st == SaveStatus.Failed
+    val status = when {
+        failed -> "저장 실패(탭하여 재시도)"
+        st == SaveStatus.Saving -> "저장 중…"
+        store.lastSavedAt > 0 -> "저장됨 " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(store.lastSavedAt))
+        else -> "저장됨"
+    }
+    Row(
+        Modifier.then(if (failed) Modifier.clickable(role = Role.Button) { store.retrySave() } else Modifier),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        if (failed) LineIcon(Ico.WARN, pal.danger, size = 14.dp, weight = 2.2f)
+        Text("${ed.current + 1} / ${ed.pages.size}쪽 · $status", fontSize = Type.caption, color = if (failed) pal.danger else pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    }
 }
 
 @Composable
@@ -2581,7 +2625,7 @@ private fun TopBarMore(ed: EditorState, level: Int, expanded: Boolean, onDismiss
 }
 
 @Composable
-private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: () -> Unit, rename: () -> Unit, pages: () -> Unit, settings: () -> Unit, export: () -> Unit, image: () -> Unit) {
+private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boolean, onBack: () -> Unit, rename: () -> Unit, pages: () -> Unit, settings: () -> Unit, export: () -> Unit, image: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     val read = { ed.readOnly = !ed.readOnly; ed.clearSel() }
     val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
@@ -2608,7 +2652,7 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                     Modifier.weight(1f).clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button, onClick = rename).padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = Type.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    PageProgressLabel(ed)
+                    PageProgressLabel(ed, store)
                 }
 
                 if (level <= 1) BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, showLabel = labels, onClick = read)
@@ -2665,7 +2709,7 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
             // 2. 노트 제목 및 페이지 정보
             Column(Modifier.weight(1f).clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button, onClick = rename).padding(6.dp, 4.dp)) {
                 Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = Type.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                PageProgressLabel(ed)
+                PageProgressLabel(ed, store)
             }
 
             if (!compact) {
@@ -3886,6 +3930,7 @@ private fun PagePanel(
 @Composable
 private fun PageItem(ed: EditorState, pdf: PdfDoc?, renderer: CanvasStrokeRenderer, p: Page, i: Int, onSaveTemplate: () -> Unit = {}) {
     val bmp by produceState<Bitmap?>(null, p) { if (pdf != null && p.pdfPage >= 0) value = pdf.getOrRenderThumb(p.pdfPage, p.w, p.h) }
+    val snack = LocalSnacker.current
     val isCur = i == ed.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Canvas(
@@ -3916,7 +3961,12 @@ private fun PageItem(ed: EditorState, pdf: PdfDoc?, renderer: CanvasStrokeRender
                     MenuItem("템플릿으로 저장", Ico.PAGES, onClick = onSaveTemplate)
                     if (i > 0) MenuItem("위로 이동", Ico.UP) { ed.movePage(p, -1) }
                     if (i < ed.pages.lastIndex) MenuItem("아래로 이동", Ico.DOWN) { ed.movePage(p, 1) }
-                    if (ed.pages.size > 1) MenuItem("페이지 삭제", Ico.TRASH, danger = true) { ed.deletePage(p) }
+                    if (ed.pages.size > 1) MenuItem("페이지 삭제", Ico.TRASH, danger = true) {
+                        val ch = ed.deletePage(p)
+                        if (ch != null) snack.show("페이지를 삭제했습니다", actionLabel = "되돌리기") {
+                            if (!ed.undoIfLast(ch)) snack.show("그 뒤에 다른 편집이 있어 실행 취소 버튼으로 차례대로 되돌려야 합니다", error = true)
+                        }
+                    }
                 }
             }
         }

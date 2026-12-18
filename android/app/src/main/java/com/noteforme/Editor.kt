@@ -59,7 +59,6 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.items
 import android.graphics.DashPathEffect
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -211,7 +210,8 @@ sealed interface Tool {
 
 // ---------- PDF: 보이는 영역만 현재 배율로 렌더링 → 확대해도 원본 화질, 메모리는 화면 크기만큼 ----------
 class Tile(val page: Page, val region: RectF, val bmp: Bitmap)
-private data class TileViewportKey(val zoom: Float, val offX: Float, val offY: Float, val viewW: Float, val viewH: Float, val pageCount: Int, val spread: Boolean, val version: Int)
+// layout = 페이지 위치 목록. 필기할 때마다 바뀌는 version 대신 이걸 키로 써서, 획 하나 쓸 때마다 PDF 타일을 다시 그리지 않음
+private data class TileViewportKey(val zoom: Float, val offX: Float, val offY: Float, val viewW: Float, val viewH: Float, val pageCount: Int, val spread: Boolean, val layout: List<Float>)
 
 class PdfDoc(file: File) {
     private val fd = ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)
@@ -654,7 +654,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     // --- 되돌리기 ---
     fun record(c: Change) {
         undos += c
-        if (undos.size > 100) undos.removeFirst()
+        if (undos.size > 100) undos.removeAt(0) // removeFirst()는 Android 14 이하에서 NoSuchMethodError
         redos.clear()
         changed()
     }
@@ -673,7 +673,6 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         val target = at.coerceIn(0, pages.size)
         pages.add(target, page)
         record(Change({ pages.remove(page) }, { pages.add(target.coerceAtMost(pages.size), page) }))
-        changed()
     }
 
     fun deletePage(p: Page) {
@@ -1211,7 +1210,14 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         val r = eraserR / zoom
         val box = ImmutableBox.fromCenterAndDimensions(ImmutableVec(px, py), 2 * r, 2 * r)
         var any = false
-        for (k in p.inks.filter { it.stroke.shape.computeCoverageIsGreaterThan(box, 0f) }) {
+        val x0 = px - r; val x1 = px + r; val y0 = py - r; val y1 = py + r
+        // 바깥 상자가 안 겹치는 획은 네이티브 검사를 건너뜀 (획이 많은 페이지에서 지우개 이동마다 전체를 훑던 비용)
+        val hitInks = p.inks.filter { k ->
+            val b = k.bounds
+            (b == null || (b.xMax >= x0 && b.xMin <= x1 && b.yMax >= y0 && b.yMin <= y1)) &&
+                k.stroke.shape.computeCoverageIsGreaterThan(box, 0f)
+        }
+        for (k in hitInks) {
             val pieces = if (eraserPartial) k.cut(px, py, r) ?: continue else emptyList()
             p.inks.remove(k)
             p.inks += pieces
@@ -1737,10 +1743,13 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
         val snap = snapshotPages(ed.pages)
         store.writeNoteAndIndexAsync(m, snap)
     }
-    LaunchedEffect(ed.version) {
-        if (ed.version == saved) return@LaunchedEffect
-        delay(800)
-        saveNowAsync() // 앱을 내릴 때/닫을 때와 같은 직렬 큐 → 늦게 끝난 옛 스냅샷이 새 저장을 덮어쓰지 않음
+    // version을 composition에서 읽으면 획·지우개 이동·글상자 끌기마다 화면 전체가 다시 구성됨 → snapshotFlow로 밖에서 지켜봄
+    LaunchedEffect(Unit) {
+        snapshotFlow { ed.version }.collectLatest { v ->
+            if (v == saved) return@collectLatest
+            delay(800)
+            saveNowAsync() // 앱을 내릴 때/닫을 때와 같은 직렬 큐 → 늦게 끝난 옛 스냅샷이 새 저장을 덮어쓰지 않음
+        }
     }
     DisposableEffect(Unit) {
         activity.onStopSave = { saveNowAsync(); savePrefs() } // 백그라운드로 갈 때 비동기 저장 (UI 블로킹 없음)
@@ -1806,7 +1815,7 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
     // 2) 고화질 타일: 1)의 통째 렌더링이 화면 배율보다 낮을 때(크게 확대, 상한에 걸린 쪽)만 보이는 부분을 원본 배율로
     if (pdf != null) LaunchedEffect(Unit) {
         snapshotFlow {
-            TileViewportKey(ed.zoom, ed.offX, ed.offY, ed.viewW, ed.viewH, ed.pages.size, ed.spread, ed.version)
+            TileViewportKey(ed.zoom, ed.offX, ed.offY, ed.viewW, ed.viewH, ed.pages.size, ed.spread, ed.tops)
         }.collectLatest {
             delay(120) // 움직임이 멈추면 선명한 타일 렌더링
             val z = ed.zoom
@@ -3287,6 +3296,7 @@ private fun ImageCropDialog(
     var cropT by remember { mutableFloatStateOf(0f) }
     var cropR by remember { mutableFloatStateOf(1f) }
     var cropB by remember { mutableFloatStateOf(1f) }
+    var quarterTurns by remember { mutableIntStateOf(0) } // 대화상자에서 돌린 횟수. 홀수면 가로·세로가 바뀜
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -3312,6 +3322,7 @@ private fun ImageCropDialog(
                             val curr = bmp ?: return@IconButton
                             val m = Matrix().apply { postRotate(90f) }
                             bmp = Bitmap.createBitmap(curr, 0, 0, curr.width, curr.height, m, true)
+                            quarterTurns++
                             cropL = 0f; cropT = 0f; cropR = 1f; cropB = 1f
                         }) {
                             LineIcon(Ico.ROTATE, Color.White, size = 22.dp)
@@ -3335,10 +3346,16 @@ private fun ImageCropDialog(
                                 }
                                 Pics.put(newFile, cropped)
 
-                                val newW = im.w * (cropR - cropL)
-                                val newH = im.h * (cropB - cropT)
-                                val newX = im.x + im.w * cropL
-                                val newY = im.y + im.h * cropT
+                                // 돌렸다면 그림의 가로·세로가 바뀐 상태: 중심은 두고 크기를 맞바꿔야 찌그러지지 않음
+                                val turned = quarterTurns % 2 == 1
+                                val baseW = if (turned) im.h else im.w
+                                val baseH = if (turned) im.w else im.h
+                                val baseX = im.x + im.w / 2f - baseW / 2f
+                                val baseY = im.y + im.h / 2f - baseH / 2f
+                                val newW = baseW * (cropR - cropL)
+                                val newH = baseH * (cropB - cropT)
+                                val newX = baseX + baseW * cropL
+                                val newY = baseY + baseH * cropT
                                 onCropApplied(newFile, newX, newY, newW, newH)
                                 onDismiss()
                             },
@@ -4203,6 +4220,8 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
         )
     }
     LaunchedEffect(Unit) { if (ed.focusText === t) { ed.focusText = null; fr.requestFocus() } }
+    // 입력 중에 다른 도구로 바꾸면 이 화면이 사라지면서 포커스 해제 알림이 안 올 수 있음 → 되돌리기 기록과 편집 상태가 남지 않게 여기서 마무리
+    DisposableEffect(t) { onDispose { if (focused) { focused = false; ed.textDone(p, t, before) } } } // focused를 같이 내려 textDone이 두 번 불리지 않게
 }
 
 @Composable

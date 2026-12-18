@@ -775,32 +775,35 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     fun writeThumb(meta: NoteMeta, page: Page) = synchronized(thumbDir) { // PDF 렌더러를 동시에 여럿 쓰면 실패
         val k = 360f / page.w
         val bmp = Bitmap.createBitmap(360, max(1, min(page.h * k, 540f).roundToInt()), Bitmap.Config.ARGB_8888) // 아주 긴 페이지는 위쪽만
-        bmp.eraseColor(android.graphics.Color.WHITE)
-        val m = Matrix().apply { setScale(k, k) }
-        if (page.pdfPage >= 0 && meta.pdfId != null) {
-            PdfRenderer(ParcelFileDescriptor.open(File(pdfDir, "${meta.pdfId}.pdf"), ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
-                r.openPage(page.pdfPage).use { it.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
-            }
-        }
-        val c = Canvas(bmp)
-        c.concat(m)
-        val renderer = InkTextures.createRenderer(resources)
-        frozen {
-            drawPaper(c, page)
-            drawImages(c, page)
-            for (ink in page.inks.sortedBy { !it.under }) renderer.draw(c, ink.stroke, m)
-            for (t in page.texts) drawTextBox(c, t)
-        }
-        val f = AtomicFile(thumbFile(meta.id))
-        val out = f.startWrite()
         try {
-            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
-            f.finishWrite(out)
-        } catch (e: Exception) {
-            f.failWrite(out)
+            bmp.eraseColor(android.graphics.Color.WHITE)
+            val m = Matrix().apply { setScale(k, k) }
+            if (page.pdfPage >= 0 && meta.pdfId != null) {
+                PdfRenderer(ParcelFileDescriptor.open(File(pdfDir, "${meta.pdfId}.pdf"), ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
+                    r.openPage(page.pdfPage).use { it.render(bmp, null, m, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY) }
+                }
+            }
+            val c = Canvas(bmp)
+            c.concat(m)
+            val renderer = InkTextures.createRenderer(resources)
+            frozen {
+                drawPaper(c, page)
+                drawImages(c, page)
+                for (ink in page.inks.sortedBy { !it.under }) renderer.draw(c, ink.stroke, m)
+                for (t in page.texts) drawTextBox(c, t)
+            }
+            val f = AtomicFile(thumbFile(meta.id))
+            val out = f.startWrite()
+            try {
+                bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+                f.finishWrite(out)
+            } catch (e: Exception) {
+                f.failWrite(out)
+            }
+            evictThumbCache(meta.id)
+        } finally {
+            bmp.recycle()
         }
-        evictThumbCache(meta.id)
-        bmp.recycle()
     }
     private val index = AtomicFile(File(dir, "index.json"))
     private fun noteFile(id: String) = AtomicFile(File(notesDir, "$id.json"))
@@ -822,7 +825,8 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val now = System.currentTimeMillis()
         val expired = notes.filter { it.trashed > 0 && now - it.trashed > TRASH_DAYS * DAY } // 30일 지난 휴지통
         if (expired.isNotEmpty()) {
-            expired.forEach(::removeNote)
+            expired.forEach { removeNote(it, persist = false) }
+            saveIndex()
             ioSaveScope.launch { runCatching { cleanupOrphanImages() } }
         }
         if (notes.isEmpty() && !index.baseFile.exists()) {
@@ -837,7 +841,8 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     fun trash(meta: NoteMeta) = update(meta.copy(trashed = System.currentTimeMillis()))
     fun restore(meta: NoteMeta) = update(meta.copy(trashed = 0L, folderId = meta.folderId?.takeIf { f -> folders.any { it.id == f } }))
     fun emptyTrash() {
-        trashedNotes.forEach(::removeNote)
+        trashedNotes.forEach { removeNote(it, persist = false) }
+        saveIndex()
         ioSaveScope.launch { runCatching { cleanupOrphanImages() } }
     }
 
@@ -1193,9 +1198,9 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     }
 
     /** 이미지 정리 없이 노트 하나를 지움. 여러 개를 지울 때는 끝나고 cleanupOrphanImages를 한 번만 */
-    private fun removeNote(meta: NoteMeta) {
+    private fun removeNote(meta: NoteMeta, persist: Boolean = true) {
         notes.removeAll { it.id == meta.id }
-        saveIndex()
+        if (persist) saveIndex()
         evictThumbCache(meta.id)
         ioSaveScope.launch {
             runCatching {
@@ -1242,45 +1247,47 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         saveIndex()
     }
 
+    private fun parseImage(o: JSONObject) = PageImage(
+        o.getString("f"), o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("w").toFloat(), o.getDouble("h").toFloat(),
+        o.optDouble("rot", 0.0).toFloat(),
+    )
+
+    private fun parseTextBox(o: JSONObject) = TextBox(
+        o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("w").toFloat(),
+        o.getString("text"), o.getDouble("size").toFloat(),
+        o.optString("font", "sans"), o.optBoolean("bold", false), o.optBoolean("italic", false),
+    )
+
+    private fun parseTape(o: JSONObject): Tape {
+        val arr = o.optJSONArray("pts")
+        val pts = ArrayList<Float>(arr?.length() ?: 0)
+        if (arr != null) for (j in 0 until arr.length()) pts.add(arr.getDouble(j).toFloat())
+        val filled = if (o.has("f")) o.getBoolean("f") else !o.optBoolean("r", false)
+        return Tape(
+            o.getDouble("x").toFloat(), o.getDouble("y").toFloat(), o.getDouble("w").toFloat(), o.getDouble("h").toFloat(),
+            o.optInt("c", 0xFFFDE68A.toInt()), filled, pts,
+        )
+    }
+
+    /** 노트 파일의 쪽 하나 → Page. 획 하나가 깨져도 나머지는 읽고, 깨진 획마다 onInkFail */
+    private fun parsePage(p: JSONObject, onInkFail: (Exception) -> Unit): Page =
+        Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.getInt("pdfPage"), p.optString("bg", "plain")).apply {
+            grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
+            p.getJSONArray("inks").objs().forEach {
+                try { inks += inkFromJson(it) } catch (e: Exception) { onInkFail(e) }
+            }
+            p.optJSONArray("images")?.objs()?.forEach { images += parseImage(it) }
+            p.getJSONArray("texts").objs().forEach { texts += parseTextBox(it) }
+            p.optJSONArray("tapes")?.objs()?.forEach { tapes += parseTape(it) }
+        }
+
     fun loadNote(meta: NoteMeta): List<Page> = runCatching {
         var inkFailed = false
         val f = noteFile(meta.id)
         if (!f.baseFile.exists()) error("Note file does not exist")
         JSONObject(f.readFully().decodeToString()).getJSONArray("pages").objs().map { p ->
-            Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.getInt("pdfPage"), p.optString("bg", "plain")).apply {
-                grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
-                p.getJSONArray("inks").objs().forEach {
-                    // 획 하나가 깨져도 노트 전체는 열리게. 깨진 획은 파일에 남아 있지만 다음 저장 때 빠짐
-                    try { inks += inkFromJson(it) } catch (e: Exception) { inkFailed = true; Log.w("NoteforME", "획 불러오기 실패", e) }
-                }
-                p.optJSONArray("images")?.objs()?.forEach {
-                    images += PageImage(it.getString("f"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optDouble("rot", 0.0).toFloat())
-                }
-                p.getJSONArray("texts").objs().forEach {
-                    texts += TextBox(
-                        it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(),
-                        it.getString("text"), it.getDouble("size").toFloat(),
-                        it.optString("font", "sans"),
-                        it.optBoolean("bold", false),
-                        it.optBoolean("italic", false)
-                    )
-                }
-                p.optJSONArray("tapes")?.objs()?.forEach {
-                    val ptsArr = it.optJSONArray("pts")
-                    val ptsList = mutableListOf<Float>()
-                    if (ptsArr != null) {
-                        for (j in 0 until ptsArr.length()) ptsList.add(ptsArr.getDouble(j).toFloat())
-                    }
-                    val filled = if (it.has("f")) it.getBoolean("f") else !it.optBoolean("r", false)
-                    tapes += Tape(
-                        it.getDouble("x").toFloat(), it.getDouble("y").toFloat(),
-                        it.getDouble("w").toFloat(), it.getDouble("h").toFloat(),
-                        it.optInt("c", 0xFFFDE68A.toInt()),
-                        filled,
-                        ptsList
-                    )
-                }
-            }
+            // 획 하나가 깨져도 노트 전체는 열리게. 깨진 획은 파일에 남아 있지만 다음 저장 때 빠짐
+            parsePage(p) { e -> inkFailed = true; Log.w("NoteforME", "획 불러오기 실패", e) }
         }.also { // 획이 빠진 채 열리면 다음 저장이 원본을 덮어씀 → 원본을 따로 남겨 둠
             if (inkFailed) runCatching { f.baseFile.copyTo(File(notesDir, "${meta.id}.broken.json"), overwrite = true) }
         }.takeIf { it.isNotEmpty() } ?: listOf(Page(595f, 842f, -1, "lined"))
@@ -1291,34 +1298,11 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         listOf(Page(595f, 842f, -1, "lined"))
     }
 
-    /** 썸네일 복구 전용: 노트 전체 대신 첫 번째 페이지만 빠르게 파싱 */
+    /** 썸네일 복구 전용: 노트 전체 대신 첫 번째 페이지만 Page로 만듦 (JSON 파싱 자체는 파일 전체) */
     fun loadFirstPage(meta: NoteMeta): Page = runCatching {
         val f = noteFile(meta.id)
         if (!f.baseFile.exists()) error("Note file does not exist")
-        val p = JSONObject(f.readFully().decodeToString()).getJSONArray("pages").getJSONObject(0)
-        Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.getInt("pdfPage"), p.optString("bg", "plain")).apply {
-            grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
-            p.getJSONArray("inks").objs().forEach {
-                try { inks += inkFromJson(it) } catch (_: Exception) {}
-            }
-            p.optJSONArray("images")?.objs()?.forEach {
-                images += PageImage(it.getString("f"), it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optDouble("rot", 0.0).toFloat())
-            }
-            p.getJSONArray("texts").objs().forEach {
-                texts += TextBox(
-                    it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(),
-                    it.getString("text"), it.getDouble("size").toFloat(),
-                    it.optString("font", "sans"), it.optBoolean("bold", false), it.optBoolean("italic", false)
-                )
-            }
-            p.optJSONArray("tapes")?.objs()?.forEach {
-                val ptsArr = it.optJSONArray("pts")
-                val ptsList = mutableListOf<Float>()
-                if (ptsArr != null) for (j in 0 until ptsArr.length()) ptsList.add(ptsArr.getDouble(j).toFloat())
-                val filled = if (it.has("f")) it.getBoolean("f") else !it.optBoolean("r", false)
-                tapes += Tape(it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(), it.getDouble("h").toFloat(), it.optInt("c", 0xFFFDE68A.toInt()), filled, ptsList)
-            }
-        }
+        parsePage(JSONObject(f.readFully().decodeToString()).getJSONArray("pages").getJSONObject(0)) {}
     }.getOrElse { Page(595f, 842f, -1, "lined") }
 
     // 자동 저장(IO 스레드)과 즉시 저장(앱을 내릴 때)이 겹쳐도 단일 IO 직렬 큐 + AtomicFile로 안전 보장
@@ -1648,31 +1632,8 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 }
             }
 
-            p.optJSONArray("texts")?.objs()?.forEach {
-                newPage.texts += TextBox(
-                    it.getDouble("x").toFloat(), it.getDouble("y").toFloat(), it.getDouble("w").toFloat(),
-                    it.getString("text"), it.getDouble("size").toFloat(),
-                    it.optString("font", "sans"),
-                    it.optBoolean("bold", false),
-                    it.optBoolean("italic", false)
-                )
-            }
-
-            p.optJSONArray("tapes")?.objs()?.forEach {
-                val ptsArr = it.optJSONArray("pts")
-                val ptsList = mutableListOf<Float>()
-                if (ptsArr != null) {
-                    for (j in 0 until ptsArr.length()) ptsList.add(ptsArr.getDouble(j).toFloat())
-                }
-                val filled = if (it.has("f")) it.getBoolean("f") else !it.optBoolean("r", false)
-                newPage.tapes += Tape(
-                    it.getDouble("x").toFloat(), it.getDouble("y").toFloat(),
-                    it.getDouble("w").toFloat(), it.getDouble("h").toFloat(),
-                    it.optInt("c", 0xFFFDE68A.toInt()),
-                    filled,
-                    ptsList
-                )
-            }
+            p.optJSONArray("texts")?.objs()?.forEach { newPage.texts += parseTextBox(it) }
+            p.optJSONArray("tapes")?.objs()?.forEach { newPage.tapes += parseTape(it) }
 
             newPage
         }.getOrElse { e ->

@@ -35,7 +35,7 @@ import org.xmlpull.v1.XmlPullParserFactory
 internal fun decodeText(bytes: ByteArray): String =
     runCatching { Charsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(bytes)).toString() }
         .getOrElse { String(bytes, runCatching { charset("MS949") }.getOrElse { charset("EUC-KR") }) }
-        .removePrefix("﻿")
+        .removePrefix("\uFEFF")
 
 /**
  * PDF 외의 문서 형식 (DOCX, XLSX, PPTX, TXT)을 인쇄용 PDF로 변환하여
@@ -1564,19 +1564,43 @@ object DocumentConverter {
 
         for (p in paragraphs) {
             val layout = StaticLayout.Builder.obtain(p, 0, p.length, textPaint, contentW).build()
-            if (curY + layout.height > pageH - marginY) {
-                doc.finishPage(curPage)
-                pageNum++
-                curPage = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
-                curCanvas = curPage.canvas
-                curCanvas.drawColor(Color.WHITE)
-                curY = marginY
+            // 한 문단이 한 쪽보다 길어도 줄 단위로 나눠 다음 쪽에 이어 그림 (예전에는 쪽 아래로 넘친 줄이 잘려 사라짐)
+            var line = 0
+            while (line < layout.lineCount) {
+                val avail = pageH - marginY - curY
+                val top = layout.getLineTop(line)
+                var end = line
+                while (end < layout.lineCount && layout.getLineBottom(end) - top <= avail) end++
+                if (end == line) {
+                    if (curY > marginY) { // 이 쪽에는 한 줄도 안 들어감 → 새 쪽
+                        doc.finishPage(curPage)
+                        pageNum++
+                        curPage = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                        curCanvas = curPage.canvas
+                        curCanvas.drawColor(Color.WHITE)
+                        curY = marginY
+                        continue
+                    }
+                    end = line + 1 // 빈 쪽인데도 안 들어가는 아주 큰 줄: 한 줄만이라도 그림
+                }
+                val bottom = layout.getLineBottom(end - 1)
+                curCanvas.save()
+                curCanvas.translate(marginX, curY - top)
+                curCanvas.clipRect(0f, top.toFloat(), contentW.toFloat(), bottom.toFloat())
+                layout.draw(curCanvas)
+                curCanvas.restore()
+                curY += (bottom - top).toFloat()
+                line = end
+                if (line < layout.lineCount) { // 문단이 남았으면 새 쪽에서 이어서
+                    doc.finishPage(curPage)
+                    pageNum++
+                    curPage = doc.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageNum).create())
+                    curCanvas = curPage.canvas
+                    curCanvas.drawColor(Color.WHITE)
+                    curY = marginY
+                }
             }
-            curCanvas.save()
-            curCanvas.translate(marginX, curY)
-            layout.draw(curCanvas)
-            curCanvas.restore()
-            curY += layout.height + 10f
+            curY += 10f
         }
         doc.finishPage(curPage)
         doc.writeTo(out)

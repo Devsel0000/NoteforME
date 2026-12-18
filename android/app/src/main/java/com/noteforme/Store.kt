@@ -955,6 +955,9 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         return meta
     }
 
+    /** 디버그 샘플 데이터용(src/debug/SampleData.kt) */
+    internal fun createForSample(title: String, folderId: String?, pdfId: String?, pages: List<Page>) = create(title, folderId, pdfId, pages)
+
     fun newNote(folderId: String?) = create("새 노트", folderId, null, listOf(Page(595f, 842f, -1, "lined")))
 
     /** 앱 첫 실행 시 자동 생성되는 인터랙티브 시작 가이드북 */

@@ -108,6 +108,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
 import java.text.DateFormat
 import java.util.Date
+import android.content.Context
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -705,6 +706,8 @@ private fun PhoneLibrary(
     createIn: (String?) -> Unit, open: (NoteMeta) -> Unit, onBackupClick: () -> Unit, importPdf: () -> Unit,
 ) {
     var fab by remember { mutableStateOf(false) }
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
     var searching by remember { mutableStateOf(false) }
     val cur = store.folders.find { it.id == folder }
     val inTrash = folder == TRASH
@@ -752,6 +755,10 @@ private fun PhoneLibrary(
         }
         if (!inTrash) Column(Modifier.align(Alignment.BottomEnd).padding(16.dp, 24.dp), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (fab) {
+                if (SampleData.available) FabItem("샘플 데이터 만들기 (디버그)", Ico.CHECK) {
+                    fab = false
+                    scope.launch(Dispatchers.IO) { SampleData.create(store, (ctx as MainActivity).getPreferences(Context.MODE_PRIVATE)) }
+                }
                 FabItem("문서 가져오기", Ico.PDF) { fab = false; importPdf() }
                 FabItem("새 노트", Ico.NOTES) { fab = false; open(store.newNote(folder)) }
             }

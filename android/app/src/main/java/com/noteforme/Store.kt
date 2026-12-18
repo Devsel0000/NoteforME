@@ -99,27 +99,27 @@ data class PageTemplate(
     val isCustom: Boolean = true
 )
 
-val BUILTIN_TEMPLATES = listOf(
-    PageTemplate("builtin_lined", "유선 줄노트", 595f, 842f, "lined", isCustom = false),
-    PageTemplate("builtin_grid", "모눈종이 (Grid)", 595f, 842f, "grid", isCustom = false),
-    PageTemplate("builtin_dot", "점선 노트 (Dot)", 595f, 842f, "dots", isCustom = false),
-    PageTemplate("builtin_plain", "빈 종이 (Plain)", 595f, 842f, "plain", isCustom = false),
-    PageTemplate("builtin_cornell", "코넬 양식 (Cornell)", 595f, 842f, "lined", isCustom = false),
-    PageTemplate("builtin_planner", "체크리스트 / 플래너", 595f, 842f, "grid", isCustom = false),
+val BUILTIN_TEMPLATES: List<PageTemplate> get() = listOf(
+    PageTemplate("builtin_lined", S.get(R.string.ed_lined_notebook), 595f, 842f, "lined", isCustom = false),
+    PageTemplate("builtin_grid", S.get(R.string.st_grid_paper_grid), 595f, 842f, "grid", isCustom = false),
+    PageTemplate("builtin_dot", S.get(R.string.st_dot_notebook_dot), 595f, 842f, "dots", isCustom = false),
+    PageTemplate("builtin_plain", S.get(R.string.st_blank_paper_plain), 595f, 842f, "plain", isCustom = false),
+    PageTemplate("builtin_cornell", S.get(R.string.st_cornell_layout_cornell), 595f, 842f, "lined", isCustom = false),
+    PageTemplate("builtin_planner", S.get(R.string.st_checklist_planner), 595f, 842f, "grid", isCustom = false),
 )
 
 // family: "pen" 필압 브러시 / "marker" 균일한 굵기(볼펜) / "pencil" 연필 / "hl" 형광펜.  under: 글씨 아래에 칠하기
 data class Pen(val name: String, val family: String, val color: Int, val size: Float, val under: Boolean, val smoothing: Float = 0f)
 
-val DEFAULT_PENS = listOf(
-    Pen("기본 펜", "marker", 0xFF1C1C1E.toInt(), 2f, false, 0.25f),
-    Pen("연필", "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f),
-    Pen("파란 펜", "marker", 0xFF3048C4.toInt(), 2f, false, 0.25f),
-    Pen("빨간 펜", "marker", 0xFFD63B2F.toInt(), 2f, false, 0.25f),
-    Pen("브러시", "pen", 0xFF1C1C1E.toInt(), 4f, false, 0.35f),
-    Pen("강조 마커", "marker", 0xFFC86214.toInt(), 3.5f, false, 0.2f),
-    Pen("노랑 형광펜", "hl", 0x73FFD600.toInt(), 12f, true, 0f),
-    Pen("연두 형광펜", "hl", 0x807CE0A3.toInt(), 12f, true, 0f),
+val DEFAULT_PENS: List<Pen> get() = listOf(
+    Pen(S.get(R.string.st_default_pen), "marker", 0xFF1C1C1E.toInt(), 2f, false, 0.25f),
+    Pen(S.get(R.string.ed_pencil), "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f),
+    Pen(S.get(R.string.st_blue_pen), "marker", 0xFF3048C4.toInt(), 2f, false, 0.25f),
+    Pen(S.get(R.string.st_red_pen), "marker", 0xFFD63B2F.toInt(), 2f, false, 0.25f),
+    Pen(S.get(R.string.ed_brush), "pen", 0xFF1C1C1E.toInt(), 4f, false, 0.35f),
+    Pen(S.get(R.string.st_accent_marker), "marker", 0xFFC86214.toInt(), 3.5f, false, 0.2f),
+    Pen(S.get(R.string.st_yellow_highlighter), "hl", 0x73FFD600.toInt(), 12f, true, 0f),
+    Pen(S.get(R.string.st_green_highlighter), "hl", 0x807CE0A3.toInt(), 12f, true, 0f),
 )
 
 @SuppressLint("RestrictedApi") // androidx.ink 내부용 텍스처 저장소: 공개 API로는 연필 질감을 못 넣음
@@ -821,7 +821,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         if (pens.isEmpty()) {
             pens += DEFAULT_PENS
         } else if (!pencilSeeded && pens.none { it.family == "pencil" }) {
-            pens.add(1, Pen("연필", "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f))
+            pens.add(1, Pen(S.get(R.string.ed_pencil), "pencil", 0xFF4A4A4F.toInt(), 2.5f, false, 0.1f))
         }
         if (!pencilSeeded) {
             pencilSeeded = true
@@ -962,25 +962,25 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     /** 디버그 샘플 데이터용(src/debug/SampleData.kt) */
     internal fun createForSample(title: String, folderId: String?, pdfId: String?, pages: List<Page>) = create(title, folderId, pdfId, pages)
 
-    fun newNote(folderId: String?) = create("새 노트", folderId, null, listOf(Page(595f, 842f, -1, "lined")))
+    fun newNote(folderId: String?) = create(S.get(R.string.lib_new_note), folderId, null, listOf(Page(595f, 842f, -1, "lined")))
 
     /** 앱 첫 실행 시 자동 생성되는 인터랙티브 시작 가이드북 */
     fun createWelcomeNote(): NoteMeta {
         val p1 = Page(595f, 842f, -1, "lined").apply {
-            texts += TextBox(40f, 60f, 515f, "NoteforME에 오신 것을 환영합니다! ✨", 22f, bold = true)
-            texts += TextBox(40f, 105f, 515f, "가장 빠르고 부드러운 필기 경험을 위해 만들어진 개인용 노트 앱입니다.\n종이 위를 연필로 슥슥 그어보세요.\n힘을 빼면 부드러운 스케치 선이, 꾹 누르면 진한 흑연 선이 나타납니다.\n펜을 눕히면(틸트) 넓은 흑연심으로 명암(Shading)을 칠할 수 있습니다.", 14f)
-            texts += TextBox(40f, 225f, 515f, "👇 아래 빈 공간에 자유롭게 연필과 브러시를 테스트해보세요!", 13f, italic = true)
+            texts += TextBox(40f, 60f, 515f, S.get(R.string.st_welcome_to_noteforme), 22f, bold = true)
+            texts += TextBox(40f, 105f, 515f, S.get(R.string.st_a_personal_note_app), 14f)
+            texts += TextBox(40f, 225f, 515f, S.get(R.string.st_try_the_pencil_and), 13f, italic = true)
         }
         val p2 = Page(595f, 842f, -1, "grid").apply {
-            texts += TextBox(40f, 60f, 515f, "손끝으로 경험하는 핵심 제스처 ⚡", 20f, bold = true)
-            texts += TextBox(40f, 105f, 515f, "1. 끝에서 멈추면 직선/도형 스냅 (QuickShape)\n   선이나 원을 긋고 끝점에서 0.5초 펜을 대고 있으면\n   자석처럼 반듯한 직선과 완벽한 도형으로 스냅됩니다.\n\n2. 두 손가락 탭으로 실행 취소 (Undo)\n   화면을 두 손가락으로 톡 탭하면 바로 이전 필기가 취소됩니다.\n   상단 바의 버튼까지 손을 뻗을 필요가 없습니다.\n\n3. 펜 버튼 지우개 전환\n   S펜이나 스타일러스 측면 버튼을 누른 채 그으면\n   누르고 있는 동안 즉시 지우개로 전환됩니다.", 14f)
-            texts += TextBox(40f, 320f, 515f, "👇 모눈종이 위에 사각형이나 동그라미를 그리고 0.5초 멈춰보세요!", 13f, italic = true)
+            texts += TextBox(40f, 60f, 515f, S.get(R.string.st_core_gestures_at_your), 20f, bold = true)
+            texts += TextBox(40f, 105f, 515f, S.get(R.string.st_1_hold_at_the), 14f)
+            texts += TextBox(40f, 320f, 515f, S.get(R.string.st_draw_a_rectangle_or), 13f, italic = true)
         }
         val p3 = Page(595f, 842f, -1, "plain").apply {
-            texts += TextBox(40f, 60f, 515f, "도구 바 도킹 & 완벽한 자유도 🎨", 20f, bold = true)
-            texts += TextBox(40f, 105f, 515f, "• 도구 모음의 손잡이(⠿)를 끌어 화면 가장자리로 던져보세요.\n  상단, 하단, 좌우 측면으로 자유롭게 착! 도킹됩니다.\n  (상/하단 도킹 시 빠른 색상 선택 팔레트가 함께 열립니다)\n\n• 상단 바의 [야간 모드] 스위치를 켜보세요.\n  어두운 환경에서 PDF와 흰 종이를 눈이 편안한 흑백 반전 톤으로 보여줍니다.\n\n• 상단 검색(🔍) 버튼을 눌러 문서 내 단어나 페이지로 즉시 점프해보세요.\n\n이제 상단 뒤로가기(←)를 눌러 나만의 새 노트를 만들어보세요!", 14f)
+            texts += TextBox(40f, 60f, 515f, S.get(R.string.st_toolbar_docking_total_freedom), 20f, bold = true)
+            texts += TextBox(40f, 105f, 515f, S.get(R.string.st_drag_the_toolbar_s), 14f)
         }
-        val meta = create("시작 가이드 (환영합니다!)", null, null, listOf(p1, p2, p3))
+        val meta = create(S.get(R.string.st_getting_started_welcome), null, null, listOf(p1, p2, p3))
         runCatching { writeThumb(meta, p1) }
         thumbTick++
         return meta
@@ -1067,7 +1067,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 }
                 val idx = File(stage, "index.json")
                 val bak = runCatching { parseIndex(JSONObject(idx.readText())) }.getOrNull()
-                    ?: throw IllegalArgumentException("NoteforME 백업 파일이 아니거나 손상되었습니다")
+                    ?: throw IllegalArgumentException(S.get(R.string.st_this_is_not_a))
                 // 노트 파일이 빠진 백업 항목은 버림: 목록에만 있고 열리지 않는 노트가 생기지 않게
                 val bakNotes = bak.notes.filter { File(stage, "notes/${it.id}.json").isFile }
                 val m = mergeBackup(curNotes, curFolders, bakNotes, bak.folders)
@@ -1076,7 +1076,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                     val target = File(dir, rel)
                     if (!f.isFile || (!overwrite && target.exists())) return
                     target.parentFile?.mkdirs()
-                    check(f.renameTo(target)) { "복원 파일을 옮기지 못했습니다: ${target.name}" }
+                    check(f.renameTo(target)) { S.get(R.string.st_couldn_t_move_the, target.name) }
                 }
                 // 이름이 고유 id인 파일: 지금 없는 것만
                 for (sub in listOf("pdfs", "images", "templates", "template_images", "template_thumbs")) {
@@ -1127,7 +1127,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 tempPdf.outputStream().use { out -> DocumentConverter.convertToPdf(resolver, uri, fileName, out) }
             } catch (e: OutOfMemoryError) { // 아주 큰 문서: 앱이 꺼지지 않고 오류 알림
                 tempPdf.delete()
-                throw IllegalStateException("문서가 너무 커서 변환할 수 없습니다")
+                throw IllegalStateException(S.get(R.string.st_the_document_is_too))
             } catch (e: Exception) {
                 tempPdf.delete()
                 throw e
@@ -1135,10 +1135,10 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         }
         if (!success) {
             tempPdf.delete()
-            throw IllegalArgumentException("지원하지 않는 문서 형식이거나 변환에 실패했습니다: $fileName")
+            throw IllegalArgumentException(S.get(R.string.st_unsupported_document_type_or, fileName))
         }
         val pages = withContext(Dispatchers.IO) { readPdfPages(tempPdf) }
-        val noteTitle = fileName.substringBeforeLast(".").ifEmpty { "문서" }
+        val noteTitle = fileName.substringBeforeLast(".").ifEmpty { S.get(R.string.lib_documents) }
         val meta = create(noteTitle, folderId, pdfId, pages)
         withContext(Dispatchers.IO) { runCatching { writeThumb(meta, pages[0]) } } // 썸네일 실패로 이미 만든 노트를 오류로 알리지 않음(다시 가져오면 중복 노트)
         thumbTick++
@@ -1169,7 +1169,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     private fun readPdfPages(f: File): List<Page> = try {
         PdfRenderer(ParcelFileDescriptor.open(f, ParcelFileDescriptor.MODE_READ_ONLY)).use { r ->
             (0 until r.pageCount).map { i -> r.openPage(i).use { Page(it.width.toFloat(), it.height.toFloat(), i) } }
-        }.also { check(it.isNotEmpty()) { "페이지가 없는 PDF" } } // 빈 노트는 편집 화면이 못 염
+        }.also { check(it.isNotEmpty()) { S.get(R.string.st_pdf_with_no_pages) } } // 빈 노트는 편집 화면이 못 염
     } catch (e: Exception) {
         f.delete()
         throw e
@@ -1206,7 +1206,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             synchronized(notesDir) { noteFile(meta.id).baseFile.copyTo(noteFile(id).baseFile) } // 저장과 같은 잠금: 쓰는 도중의 반쪽 파일을 복사하지 않게
             thumbFile(meta.id).takeIf { it.exists() }?.copyTo(thumbFile(id))
         }
-        val copy = meta.copy(id = id, title = "${meta.title} (사본)", folderId = folderId, updated = System.currentTimeMillis(), pdfId = pdfId)
+        val copy = meta.copy(id = id, title = S.get(R.string.st_copy, meta.title), folderId = folderId, updated = System.currentTimeMillis(), pdfId = pdfId)
         notes += copy
         saveIndex()
         return copy
@@ -1624,13 +1624,13 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             val newP = Page(tpl.w, tpl.h, -1, tpl.bg)
             when (tpl.id) {
                 "builtin_cornell" -> {
-                    newP.texts += TextBox(24f, 20f, 547f, "제목 / 일자: ", 14f, "sans", bold = true)
-                    newP.texts += TextBox(24f, 60f, 150f, "【 핵심 키워드 / 단서 】", 12f, "sans", bold = true)
-                    newP.texts += TextBox(190f, 60f, 381f, "【 필기 내용 】", 12f, "sans", bold = true)
-                    newP.texts += TextBox(24f, 700f, 547f, "【 요약 (Summary) 】", 12f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 20f, 547f, S.get(R.string.st_title_date) + " ", 14f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 60f, 150f, S.get(R.string.st_key_words_cues), 12f, "sans", bold = true)
+                    newP.texts += TextBox(190f, 60f, 381f, S.get(R.string.st_notes), 12f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 700f, 547f, S.get(R.string.st_summary), 12f, "sans", bold = true)
                 }
                 "builtin_planner" -> {
-                    newP.texts += TextBox(24f, 24f, 547f, "오늘의 목표 & 핵심 할 일", 16f, "sans", bold = true)
+                    newP.texts += TextBox(24f, 24f, 547f, S.get(R.string.st_today_s_goals_key), 16f, "sans", bold = true)
                     newP.texts += TextBox(24f, 70f, 547f, "□ \n□ \n□ \n□ \n□ \n□ \n□ \n□ ", 14f, "sans")
                 }
             }

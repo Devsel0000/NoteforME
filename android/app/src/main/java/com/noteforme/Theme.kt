@@ -49,6 +49,10 @@ import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntRect
@@ -150,6 +154,25 @@ fun LineIcon(path: String, tint: Color, modifier: Modifier = Modifier, size: Dp 
     Icon(v, null, modifier.size(size), tint = tint)
 }
 
+/** 아이콘만 있는 버튼. label은 TalkBack이 읽는 이름(필수). 토글이면 state로 켜짐/꺼짐을 알린다 */
+@Composable
+fun IconBtn(
+    icon: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
+    tint: Color = pal.text, size: Dp = 20.dp, weight: Float = 1.8f, state: String? = null,
+) {
+    androidx.compose.material3.IconButton(
+        onClick = onClick,
+        modifier = modifier.semantics {
+            contentDescription = label
+            if (state != null) stateDescription = state
+        },
+        enabled = enabled,
+    ) { LineIcon(icon, tint, size = size, weight = weight) }
+}
+
+/** 토글 상태 문구 */
+fun onOff(on: Boolean) = if (on) "켜짐" else "꺼짐"
+
 // ---------- 메뉴: ⋯ 버튼에서 스프링으로 펼쳐지는 팝업 ----------
 class MenuScope(val close: () -> Unit)
 
@@ -200,7 +223,7 @@ fun MenuScope.MenuItem(text: String, icon: String? = null, danger: Boolean = fal
     val c = if (danger) pal.danger else pal.text
     Row(
         Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
-            .clickable { close(); onClick() }.padding(horizontal = 12.dp),
+            .clickable(role = Role.Button) { close(); onClick() }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         if (icon != null) LineIcon(icon, if (danger) c else pal.muted, size = 18.dp)

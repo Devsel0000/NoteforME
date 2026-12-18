@@ -197,7 +197,7 @@ import androidx.ink.brush.StockTextureBitmapStore
 import kotlinx.coroutines.withContext
 
 private val PaperInk = Color(0xFF1C1C1E) // 글상자 글씨. 야간 모드에서는 TextBoxView가 nightColor로 바꿔 보여 줌
-private val Swatches = listOf(0xFF1C1C1E, 0xFF1A3A8A, 0xFF3048C4, 0xFFD63B2F, 0xFF2E8B6E, 0xFFD9772B, 0xFFFFD600, 0xFF8E5BD0, 0xFFFFFFFF, 0xFF7A7A80)
+private val Swatches = listOf(0xFF1C1C1E, 0xFF1A3A8A, 0xFF3048C4, 0xFFD63B2F, 0xFF2E8B6E, 0xFFC86214, 0xFFFFD600, 0xFF8E5BD0, 0xFFFFFFFF, 0xFF7A7A80)
     .map { it.toInt() }
 val BACKGROUNDS = listOf("plain" to "무지", "lined" to "줄", "grid" to "모눈", "dots" to "점")
 
@@ -1496,7 +1496,9 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
 
         val night = nightMode
         pagePaint.color = if (night) 0xFF1C1C1E.toInt() else android.graphics.Color.WHITE
-        edgePaint.color = if (night) 0x33FFFFFF.toInt() else 0x22000000
+        // 야간 종이(#1C1C1E)와 편집 배경(#101113)은 대비 1.11:1이라 경계선을 더 밝고 굵게. 화면 전용(내보내기와 무관)
+        edgePaint.color = if (night) 0x70FFFFFF.toInt() else 0x22000000
+        edgePaint.strokeWidth = if (night) 2.5f else 1f
         skeletonPaint.color = if (night) 0x1AFFFFFF.toInt() else 0x0A000000
         bmpPaint.colorFilter = if (night) invertColorFilter else null
         eraserPaint.color = if (night) 0xCCAAAAAA.toInt() else 0xCC555555.toInt()
@@ -3557,13 +3559,14 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
                 Box(
                     Modifier.height(Dim.touch).width(24.dp)
                         .clickable(role = Role.Button) { set(pen.copy(color = (pen.color and 0xFF000000.toInt()) or (c and 0xFFFFFF))) }
-                        .semantics { contentDescription = "펜 색 #%06X".format(c and 0xFFFFFF); stateDescription = if (same) "선택됨" else "선택 안 됨" }
+                        .semantics { contentDescription = if ((c and 0xFFFFFF) == 0xFFFFFF) "펜 색 흰색, 야간 모드에서는 종이와 같은 색으로 보임" else "펜 색 #%06X".format(c and 0xFFFFFF); stateDescription = if (same) "선택됨" else "선택 안 됨" }
                         .wrapContentSize()
                         .size(24.dp).background(Color(c), CircleShape)
-                        .border(if (same) 3.dp else 1.dp, if (same) pal.accent else pal.line, CircleShape)
+                        .border(if (same) 3.dp else 1.dp, if (same) pal.accent else if ((c and 0xFFFFFF) == 0xFFFFFF) pal.muted else pal.line, CircleShape)
                 )
             }
         }
+        if (ed.nightMode) Text("야간 모드에서 흰색은 종이와 같은 색으로 보여 안 보입니다. 저장된 색은 그대로예요.", fontSize = 12.sp, color = pal.muted)
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("굵기", Modifier.weight(1f), fontSize = 13.sp)

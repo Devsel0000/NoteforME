@@ -115,7 +115,7 @@ val DEFAULT_PENS = listOf(
     Pen("파란 펜", "marker", 0xFF3048C4.toInt(), 2f, false, 0.25f),
     Pen("빨간 펜", "marker", 0xFFD63B2F.toInt(), 2f, false, 0.25f),
     Pen("브러시", "pen", 0xFF1C1C1E.toInt(), 4f, false, 0.35f),
-    Pen("강조 마커", "marker", 0xFFD9772B.toInt(), 3.5f, false, 0.2f),
+    Pen("강조 마커", "marker", 0xFFC86214.toInt(), 3.5f, false, 0.2f),
     Pen("노랑 형광펜", "hl", 0x73FFD600.toInt(), 12f, true, 0f),
     Pen("연두 형광펜", "hl", 0x807CE0A3.toInt(), 12f, true, 0f),
 )

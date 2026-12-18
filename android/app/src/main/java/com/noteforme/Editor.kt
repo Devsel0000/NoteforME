@@ -2030,23 +2030,23 @@ private fun SelectionActionBar(ed: EditorState, onCrop: (PageImage) -> Unit) {
             val y = if (r.bottom + 60f < ed.viewH) r.bottom + 16f else (r.top - 54f).coerceAtLeast(16f)
             IntOffset(x.roundToInt(), y.roundToInt())
         }
-            .shadow(8.dp, RoundedCornerShape(12.dp))
-            .background(pal.surface, RoundedCornerShape(12.dp))
-            .border(1.dp, pal.line, RoundedCornerShape(12.dp))
+            .shadow(8.dp, RoundedCornerShape(Radius.medium))
+            .background(pal.surface, RoundedCornerShape(Radius.medium))
+            .border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
     ) {
         if (selSingleImg != null) {
             TextButton(onClick = { onCrop(selSingleImg) }) {
-                LineIcon(Ico.CROP, pal.accent, size = 18.dp)
+                LineIcon(Ico.CROP, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(4.dp))
-                Text("자르기", color = pal.accent, fontSize = 13.sp)
+                Text("자르기", color = pal.accent, fontSize = Type.body)
             }
             TextButton(onClick = { ed.rotateSelectedImage90() }) {
-                LineIcon(Ico.ROTATE, pal.text, size = 18.dp)
+                LineIcon(Ico.ROTATE, pal.text, size = Dim.iconMedium)
                 Spacer(Modifier.width(4.dp))
-                Text("회전", color = pal.text, fontSize = 13.sp)
+                Text("회전", color = pal.text, fontSize = Type.body)
             }
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(pal.line))
         }
@@ -2054,23 +2054,23 @@ private fun SelectionActionBar(ed: EditorState, onCrop: (PageImage) -> Unit) {
             ed.copySel()
             Toast.makeText(ctx, "복사되었습니다", Toast.LENGTH_SHORT).show()
         }) {
-            LineIcon(Ico.COPY, pal.text, size = 18.dp)
+            LineIcon(Ico.COPY, pal.text, size = Dim.iconMedium)
             Spacer(Modifier.width(4.dp))
-            Text("복사", color = pal.text, fontSize = 13.sp)
+            Text("복사", color = pal.text, fontSize = Type.body)
         }
         if (ed.canPaste) {
             TextButton(onClick = { ed.pasteSel() }) {
-                LineIcon(Ico.PASTE, pal.accent, size = 18.dp)
+                LineIcon(Ico.PASTE, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(4.dp))
-                Text("붙여넣기", color = pal.accent, fontSize = 13.sp)
+                Text("붙여넣기", color = pal.accent, fontSize = Type.body)
             }
         }
         TextButton(onClick = ed::deleteSel) {
-            LineIcon(Ico.TRASH, pal.danger, size = 18.dp)
+            LineIcon(Ico.TRASH, pal.danger, size = Dim.iconMedium)
             Spacer(Modifier.width(4.dp))
-            Text("삭제", color = pal.danger, fontSize = 13.sp)
+            Text("삭제", color = pal.danger, fontSize = Type.body)
         }
-        IconBtn(Ico.CLOSE, "선택 해제", ed::clearSel, modifier = Modifier.size(32.dp), tint = pal.muted, size = 16.dp)
+        IconBtn(Ico.CLOSE, "선택 해제", ed::clearSel, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconSmall)
     }
 }
 
@@ -2079,16 +2079,16 @@ private fun LassoPasteChip(ed: EditorState, modifier: Modifier) {
     if (ed.tool != Tool.Lasso || ed.sel != null || !ed.canPaste || ed.readOnly) return
     Box(
         modifier.padding(bottom = 76.dp)
-            .shadow(6.dp, RoundedCornerShape(20.dp))
-            .clip(RoundedCornerShape(20.dp))
+            .shadow(6.dp, RoundedCornerShape(Radius.large))
+            .clip(RoundedCornerShape(Radius.large))
             .background(pal.surface)
-            .border(1.dp, pal.accent, RoundedCornerShape(20.dp))
+            .border(1.dp, pal.accent, RoundedCornerShape(Radius.large))
             .clickable(role = Role.Button) { ed.pasteSel() }
             .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            LineIcon(Ico.PASTE, pal.accent, size = 18.dp)
-            Text("붙여넣기", color = pal.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+            LineIcon(Ico.PASTE, pal.accent, size = Dim.iconMedium)
+            Text("붙여넣기", color = pal.accent, fontSize = Type.body, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -2153,7 +2153,7 @@ private fun OverDragFooter(ed: EditorState, modifier: Modifier) {
                     else -> "위로 당겨서 새 페이지 추가"
                 },
                 color = if (ready) pal.accent else pal.text,
-                fontSize = 13.sp,
+                fontSize = Type.body,
                 fontWeight = if (ready) FontWeight.Bold else FontWeight.Medium
             )
         }
@@ -2336,8 +2336,8 @@ private fun DraggableToolPaletteOverlay(
                 .offset { IntOffset(ghostPos.x.roundToInt(), ghostPos.y.roundToInt()) }
                 .size(with(density) { ghostW.toDp() }, with(density) { ghostH.toDp() })
                 .graphicsLayer { alpha = ghostAlphaAnim.value }
-                .background(pal.accent.copy(alpha = 0.14f), RoundedCornerShape(16.dp))
-                .border(1.5.dp, pal.accent.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                .background(pal.accent.copy(alpha = 0.14f), RoundedCornerShape(Radius.large))
+                .border(1.5.dp, pal.accent.copy(alpha = 0.55f), RoundedCornerShape(Radius.large))
         )
     }
 
@@ -2493,7 +2493,7 @@ private fun DraggableToolPaletteOverlay(
 
 @Composable
 private fun PageProgressLabel(ed: EditorState) {
-    Text("${ed.current + 1} / ${ed.pages.size}쪽 · 자동 저장", fontSize = 12.sp, color = pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    Text("${ed.current + 1} / ${ed.pages.size}쪽 · 자동 저장", fontSize = Type.caption, color = pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -2508,11 +2508,11 @@ private fun ZoomMenuBox(ed: EditorState) {
     var zoomMenu by remember { mutableStateOf(false) }
     Box {
         Row(
-            Modifier.clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button) { zoomMenu = true }
+            Modifier.clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button) { zoomMenu = true }
                 .padding(horizontal = 8.dp, vertical = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("${(ed.zoom / ed.fitZoom * 100).roundToInt()}%", fontSize = 14.sp, color = pal.text, fontWeight = FontWeight.SemiBold)
+            Text("${(ed.zoom / ed.fitZoom * 100).roundToInt()}%", fontSize = Type.body, color = pal.text, fontWeight = FontWeight.SemiBold)
         }
         Menu(zoomMenu, { zoomMenu = false }) {
             MenuItem("페이지 너비 맞춤", Ico.PAGES) {
@@ -2602,19 +2602,19 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconBtn(Ico.BACK, "뒤로", onBack, size = 22.dp, weight = 2f)
+                IconBtn(Ico.BACK, "뒤로", onBack, size = Dim.iconLarge, weight = 2f)
 
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = rename).padding(horizontal = 8.dp, vertical = 2.dp)
+                    Modifier.weight(1f).clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button, onClick = rename).padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
-                    Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = Type.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     PageProgressLabel(ed)
                 }
 
                 if (level <= 1) BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, showLabel = labels, onClick = read)
                 ZoomMenuBox(ed)
                 if (level >= 2) Box {
-                    IconBtn(Ico.MORE, "더보기", { more = true }, size = 22.dp, weight = 2.6f)
+                    IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
                 }
             }
@@ -2631,8 +2631,8 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                 // 좌측: 편집 모드 전용 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (!ed.readOnly) {
-                        IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = 20.dp)
-                        IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = 20.dp)
+                        IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.icon)
+                        IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.icon)
                         if (level <= 2) {
                             BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
                             BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
@@ -2642,10 +2642,10 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
 
                 // 우측: 공통 문서 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = 20.dp, state = onOff(ed.hideInks))
+                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.hideInks))
                     if (level <= 2) PageBookmarkButton(ed, 20.dp)
-                    IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = 20.dp, state = onOff(ed.searchOpen))
-                    if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 20.dp, state = onOff(ed.nightMode))
+                    IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.searchOpen))
+                    if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.nightMode))
                     if (level <= 1) {
                         BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
                         BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
@@ -2660,19 +2660,19 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 1. 뒤로가기
-            IconBtn(Ico.BACK, "뒤로", onBack, size = 22.dp, weight = 2f)
+            IconBtn(Ico.BACK, "뒤로", onBack, size = Dim.iconLarge, weight = 2f)
 
             // 2. 노트 제목 및 페이지 정보
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = rename).padding(6.dp, 4.dp)) {
-                Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button, onClick = rename).padding(6.dp, 4.dp)) {
+                Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = Type.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 PageProgressLabel(ed)
             }
 
             if (!compact) {
                 // 3. 편집 모드 전용 도구
                 if (!ed.readOnly) {
-                    IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = 22.dp)
-                    IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = 22.dp)
+                    IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.iconLarge)
+                    IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.iconLarge)
                     if (level <= 2) {
                         BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
                         BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
@@ -2680,10 +2680,10 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                 }
 
                 // 4. 공통 문서 보기 도구
-                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = 22.dp, state = onOff(ed.hideInks))
+                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.hideInks))
                 if (level <= 2) PageBookmarkButton(ed, 22.dp)
-                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = 22.dp, state = onOff(ed.searchOpen))
-                if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 22.dp, state = onOff(ed.nightMode))
+                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen))
+                if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode))
                 if (level <= 1) {
                     BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
                     BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
@@ -2691,14 +2691,14 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                 }
                 ZoomMenuBox(ed)
                 if (level >= 2) Box {
-                    IconBtn(Ico.MORE, "더보기", { more = true }, size = 22.dp, weight = 2.6f)
+                    IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
                 }
             } else {
-                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = 22.dp, state = onOff(ed.searchOpen))
-                IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 22.dp, state = onOff(ed.nightMode))
+                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen))
+                IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode))
                 Box {
-                    IconBtn(Ico.MORE, "더보기", { more = true }, size = 22.dp, weight = 2.6f)
+                    IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     Menu(more, { more = false }) {
                         MenuItem(if (ed.hideInks) "필기 보이기" else "필기 숨기기", if (ed.hideInks) Ico.EYE else Ico.EYE_OFF) { ed.hideInks = !ed.hideInks }
                         MenuItem(if (ed.nightMode) "야간 모드 끄기" else "야간 모드 켜기", Ico.MOON) { ed.nightMode = !ed.nightMode }
@@ -2726,14 +2726,14 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
 @Composable
 private fun BarButton(icon: String, label: String, on: Boolean = false, state: String? = null, showLabel: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.heightIn(min = Dim.touch).widthIn(min = if (showLabel) 0.dp else Dim.touch).clip(RoundedCornerShape(10.dp)).background(if (on) pal.accentSoft else Color.Transparent)
+        Modifier.heightIn(min = Dim.touch).widthIn(min = if (showLabel) 0.dp else Dim.touch).clip(RoundedCornerShape(Radius.medium)).background(if (on) pal.accentSoft else Color.Transparent)
             .clickable(onClick = onClick, role = Role.Button)
             .semantics { if (!showLabel) contentDescription = label; if (state != null) stateDescription = state }
             .padding(horizontal = if (showLabel) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        LineIcon(icon, if (on) pal.accent else pal.text, size = 20.dp)
-        if (showLabel) Text(label, fontSize = 14.sp, color = if (on) pal.accent else pal.text, maxLines = 1)
+        LineIcon(icon, if (on) pal.accent else pal.text, size = Dim.icon)
+        if (showLabel) Text(label, fontSize = Type.body, color = if (on) pal.accent else pal.text, maxLines = 1)
     }
 }
 
@@ -2756,24 +2756,24 @@ private fun InNoteSearchBar(ed: EditorState) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            LineIcon(Ico.SEARCH, pal.muted, size = 20.dp)
+            LineIcon(Ico.SEARCH, pal.muted, size = Dim.icon)
             Box(
                 Modifier
                     .weight(1f)
                     .heightIn(min = 38.dp)
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(Radius.small))
                     .background(pal.bg)
                     .padding(horizontal = 12.dp),
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (ed.searchQuery.isEmpty()) {
-                    Text("문서 내 글상자 텍스트 검색...", color = pal.muted, fontSize = 14.sp)
+                    Text("문서 내 글상자 텍스트 검색...", color = pal.muted, fontSize = Type.body)
                 }
                 BasicTextField(
                     value = ed.searchQuery,
                     onValueChange = { ed.performSearch(it) },
                     singleLine = true,
-                    textStyle = TextStyle(color = pal.text, fontSize = 14.sp),
+                    textStyle = TextStyle(color = pal.text, fontSize = Type.body),
                     cursorBrush = SolidColor(pal.accent),
                     modifier = Modifier.fillMaxWidth().focusRequester(focusRequester)
                 )
@@ -2787,16 +2787,16 @@ private fun InNoteSearchBar(ed: EditorState) {
                 }
                 Text(
                     resultText,
-                    fontSize = 13.sp,
+                    fontSize = Type.body,
                     color = if (ed.searchResults.isEmpty()) pal.muted else pal.text,
                     fontWeight = FontWeight.Medium
                 )
 
-                IconBtn(Ico.UP, "이전 검색 결과", { ed.prevSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = 18.dp)
-                IconBtn(Ico.DOWN, "다음 검색 결과", { ed.nextSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = 18.dp)
+                IconBtn(Ico.UP, "이전 검색 결과", { ed.prevSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = Dim.iconMedium)
+                IconBtn(Ico.DOWN, "다음 검색 결과", { ed.nextSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = Dim.iconMedium)
             }
 
-            IconBtn(Ico.CLOSE, "검색 닫기", { ed.searchOpen = false; ed.performSearch("") }, modifier = Modifier.size(32.dp), size = 18.dp)
+            IconBtn(Ico.CLOSE, "검색 닫기", { ed.searchOpen = false; ed.performSearch("") }, modifier = Modifier.size(32.dp), size = Dim.iconMedium)
         }
     }
 }
@@ -3073,7 +3073,7 @@ private fun ToolPalette(
                             Box(Modifier.padding(vertical = 4.dp).width(24.dp).height(1.dp).background(pal.line))
                             IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(36.dp), tint = if (ed.showRuler) pal.accent else pal.text, state = onOff(ed.showRuler))
                             Box(
-                                Modifier.padding(top = 2.dp).size(32.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, pal.line, RoundedCornerShape(8.dp))
+                                Modifier.padding(top = 2.dp).size(32.dp).clip(RoundedCornerShape(Radius.small)).border(1.dp, pal.line, RoundedCornerShape(Radius.small))
                                     .clickable(role = Role.Button) {
                                         val base = (ed.tool as? Tool.P)?.let { ed.pens.getOrNull(it.i) } ?: ed.pens[0]
                                         ed.pens += base.copy(name = "커스텀 ${ed.pens.size + 1}")
@@ -3082,10 +3082,10 @@ private fun ToolPalette(
                                     }
                                     .semantics { contentDescription = "커스텀 펜 추가" },
                                 contentAlignment = Alignment.Center,
-                            ) { LineIcon(Ico.PLUS, pal.muted, size = 16.dp) }
+                            ) { LineIcon(Ico.PLUS, pal.muted, size = Dim.iconSmall) }
                             Box(Modifier.padding(vertical = 4.dp).width(24.dp).height(1.dp).background(pal.line))
                             Box {
-                                IconBtn(Ico.DOCK, "도구 막대 위치", { showDockMenu = true }, modifier = Modifier.size(32.dp), tint = pal.muted, size = 18.dp)
+                                IconBtn(Ico.DOCK, "도구 막대 위치", { showDockMenu = true }, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconMedium)
                                 DockMenu(expanded = showDockMenu, onDismiss = { showDockMenu = false }, current = dockMode, onSelect = onDockChange)
                             }
                         }
@@ -3134,9 +3134,9 @@ private fun ToolPalette(
                                 if (ed.tool == Tool.Text) toggleSettings() else ed.tool = Tool.Text
                             }
                             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
-                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(40.dp), tint = if (ed.showRuler) pal.accent else pal.text, size = 22.dp, state = onOff(ed.showRuler))
+                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(40.dp), tint = if (ed.showRuler) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.showRuler))
                             Box(
-                                Modifier.padding(start = 6.dp).size(36.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, pal.line, RoundedCornerShape(10.dp))
+                                Modifier.padding(start = 6.dp).size(36.dp).clip(RoundedCornerShape(Radius.medium)).border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                                     .clickable(role = Role.Button) {
                                         val base = (ed.tool as? Tool.P)?.let { ed.pens.getOrNull(it.i) } ?: ed.pens[0]
                                         ed.pens += base.copy(name = "커스텀 ${ed.pens.size + 1}")
@@ -3145,7 +3145,7 @@ private fun ToolPalette(
                                     }
                                     .semantics { contentDescription = "커스텀 펜 추가" },
                                 contentAlignment = Alignment.Center,
-                            ) { LineIcon(Ico.PLUS, pal.muted, size = 18.dp) }
+                            ) { LineIcon(Ico.PLUS, pal.muted, size = Dim.iconMedium) }
 
                             if (isHorizontalEdge) {
                                 Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
@@ -3344,9 +3344,9 @@ private fun ImageCropDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("취소", color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp)
+                        Text("취소", color = Color.White.copy(alpha = 0.85f), fontSize = Type.bodyLarge)
                     }
-                    Text("이미지 자르기", color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                    Text("이미지 자르기", color = Color.White, fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         IconBtn(Ico.ROTATE, "90도 회전", {
                             val curr = bmp ?: return@IconBtn
@@ -3354,9 +3354,9 @@ private fun ImageCropDialog(
                             bmp = Bitmap.createBitmap(curr, 0, 0, curr.width, curr.height, m, true)
                             quarterTurns++
                             cropL = 0f; cropT = 0f; cropR = 1f; cropB = 1f
-                        }, tint = Color.White, size = 22.dp)
+                        }, tint = Color.White, size = Dim.iconLarge)
                         TextButton(onClick = { cropL = 0f; cropT = 0f; cropR = 1f; cropB = 1f }) {
-                            Text("초기화", color = Color.White.copy(alpha = 0.85f), fontSize = 14.sp)
+                            Text("초기화", color = Color.White.copy(alpha = 0.85f), fontSize = Type.body)
                         }
                         Button(
                             onClick = {
@@ -3538,13 +3538,13 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
     val maxH = with(LocalDensity.current) { (ed.viewH - 24.dp.toPx()).toDp() }
     val alpha = (pen.color ushr 24) / 255f
     Column(
-        modifier.width(300.dp).heightIn(max = maxH).shadow(12.dp, RoundedCornerShape(16.dp)).background(pal.surface, RoundedCornerShape(16.dp))
+        modifier.width(300.dp).heightIn(max = maxH).shadow(12.dp, RoundedCornerShape(Radius.large)).background(pal.surface, RoundedCornerShape(Radius.large))
             .pointerInput(Unit) { detectTapGestures { } } // 패널 안을 눌러도 아래 필기 화면으로 전달되지 않게 (펜 설정이 꺼지던 문제)
             .verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, singleLine = true, modifier = Modifier.weight(1f), textStyle = TextStyle(fontSize = 15.sp))
+            OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, singleLine = true, modifier = Modifier.weight(1f), textStyle = TextStyle(fontSize = Type.bodyLarge))
             Button(onClick = close) { Text("완료") }
         }
         PenPreview(pen)
@@ -3566,11 +3566,11 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
                 )
             }
         }
-        if (ed.nightMode) Text("야간 모드에서 흰색은 종이와 같은 색으로 보여 안 보입니다. 저장된 색은 그대로예요.", fontSize = 12.sp, color = pal.muted)
+        if (ed.nightMode) Text("야간 모드에서 흰색은 종이와 같은 색으로 보여 안 보입니다. 저장된 색은 그대로예요.", fontSize = Type.caption, color = pal.muted)
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("굵기", Modifier.weight(1f), fontSize = 13.sp)
-                Text("%.1f pt".format(pen.size), fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.accent)
+                Text("굵기", Modifier.weight(1f), fontSize = Type.body)
+                Text("%.1f pt".format(pen.size), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
             }
             Slider(
                 value = penSizeToSlider(pen.size),
@@ -3580,14 +3580,14 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("손떨림 방지", Modifier.weight(1f), fontSize = 13.sp)
+                Text("손떨림 방지", Modifier.weight(1f), fontSize = Type.body)
                 val smoothLabel = when {
                     pen.smoothing <= 0.02f -> "꺼짐"
                     pen.smoothing < 0.35f -> "약하게 (${(pen.smoothing * 100).roundToInt()}%)"
                     pen.smoothing < 0.7f -> "보통 (${(pen.smoothing * 100).roundToInt()}%)"
                     else -> "강하게 (${(pen.smoothing * 100).roundToInt()}%)"
                 }
-                Text(smoothLabel, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = if (pen.smoothing > 0.02f) pal.accent else pal.muted)
+                Text(smoothLabel, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = if (pen.smoothing > 0.02f) pal.accent else pal.muted)
             }
             Slider(
                 value = pen.smoothing,
@@ -3600,17 +3600,17 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
                     FilterChip(
                         selected = sel,
                         onClick = { set(pen.copy(smoothing = v)) },
-                        label = { Text(lbl, fontSize = 11.sp) },
+                        label = { Text(lbl, fontSize = Type.caption) },
                     )
                 }
             }
         }
         Column {
-            Row { Text("투명도", Modifier.weight(1f), fontSize = 13.sp); Text("${(alpha * 100).roundToInt()}%", fontSize = 13.sp, color = pal.muted) }
+            Row { Text("투명도", Modifier.weight(1f), fontSize = Type.body); Text("${(alpha * 100).roundToInt()}%", fontSize = Type.body, color = pal.muted) }
             Slider(alpha, { set(pen.copy(color = ((it * 255).roundToInt() shl 24) or (pen.color and 0xFFFFFF))) }, valueRange = 0.05f..1f)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("글씨 아래에 칠하기", Modifier.weight(1f), fontSize = 13.sp)
+            Text("글씨 아래에 칠하기", Modifier.weight(1f), fontSize = Type.body)
             Switch(pen.under, { set(pen.copy(under = it)) })
         }
         if (ed.pens.size > 1) TextButton(onClick = { ed.pens.removeAt(i); ed.tool = Tool.P(0); close() }) { Text("이 펜 삭제", color = pal.danger) }
@@ -3620,12 +3620,12 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
 @Composable
 private fun EraserSettings(ed: EditorState, modifier: Modifier, close: () -> Unit) {
     Column(
-        modifier.width(260.dp).shadow(12.dp, RoundedCornerShape(16.dp)).background(pal.surface, RoundedCornerShape(16.dp))
+        modifier.width(260.dp).shadow(12.dp, RoundedCornerShape(Radius.large)).background(pal.surface, RoundedCornerShape(Radius.large))
             .pointerInput(Unit) { detectTapGestures { } }.padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("지우개", Modifier.weight(1f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+            Text("지우개", Modifier.weight(1f), fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
             Button(onClick = close) { Text("완료") }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -3633,10 +3633,10 @@ private fun EraserSettings(ed: EditorState, modifier: Modifier, close: () -> Uni
             FilterChip(ed.eraserPartial, { ed.eraserPartial = true }, label = { Text("부분 지우개") })
         }
         Column {
-            Row { Text("크기", Modifier.weight(1f), fontSize = 13.sp); Text("${ed.eraserR.roundToInt()}", fontSize = 13.sp, color = pal.muted) }
+            Row { Text("크기", Modifier.weight(1f), fontSize = Type.body); Text("${ed.eraserR.roundToInt()}", fontSize = Type.body, color = pal.muted) }
             Slider(ed.eraserR, { ed.eraserR = it }, valueRange = 6f..60f)
         }
-        Canvas(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)) { // 실제 화면 px 크기 그대로
+        Canvas(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(Radius.medium)).background(Color.White)) { // 실제 화면 px 크기 그대로
             drawCircle(Color(0xCC555555), ed.eraserR, center, style = DrawStroke(2.5f))
         }
     }
@@ -3654,7 +3654,7 @@ private fun PenPreview(pen: Pen) {
         }
         Stroke(pen.brush(), b)
     }
-    Canvas(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(10.dp)).background(Color.White)) {
+    Canvas(Modifier.fillMaxWidth().height(56.dp).clip(RoundedCornerShape(Radius.medium)).background(Color.White)) {
         // 획(가로 220, 세로 ±10 + 굵기)이 상자 안에 들어오게 맞추고 가운데 정렬. 아주 굵은 펜은 잘림
         val k = minOf(size.width / 250f, size.height / 50f)
         val m = Matrix().apply { setScale(k, k); postTranslate(size.width / 2 - 120 * k, size.height / 2 - 22 * k) }
@@ -3684,15 +3684,15 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
     }
 
     Column(
-        modifier.width(300.dp).shadow(12.dp, RoundedCornerShape(16.dp))
-            .background(pal.surface, RoundedCornerShape(16.dp))
-            .border(1.dp, pal.line, RoundedCornerShape(16.dp))
+        modifier.width(300.dp).shadow(12.dp, RoundedCornerShape(Radius.large))
+            .background(pal.surface, RoundedCornerShape(Radius.large))
+            .border(1.dp, pal.line, RoundedCornerShape(Radius.large))
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("텍스트 서식", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = pal.text)
-            IconBtn(Ico.CLOSE, "닫기", close, modifier = Modifier.size(28.dp), tint = pal.muted, size = 16.dp)
+            Text("텍스트 서식", fontWeight = FontWeight.Bold, fontSize = Type.bodyLarge, color = pal.text)
+            IconBtn(Ico.CLOSE, "닫기", close, modifier = Modifier.size(28.dp), tint = pal.muted, size = Dim.iconSmall)
         }
 
         // 1. 폰트 종류 (2줄 그리드: 나눔고딕, 나눔명조, 코딩체 / 주아체, 손글씨)
@@ -3702,16 +3702,16 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
                     rowFonts.forEach { opt ->
                         val isSelected = curFont == opt.key
                         Box(
-                            Modifier.weight(1f).heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
+                            Modifier.weight(1f).heightIn(min = 34.dp).clip(RoundedCornerShape(Radius.small))
                                 .background(if (isSelected) pal.accent else pal.bg)
-                                .border(1.dp, if (isSelected) pal.accent else pal.line, RoundedCornerShape(8.dp))
+                                .border(1.dp, if (isSelected) pal.accent else pal.line, RoundedCornerShape(Radius.small))
                                 .clickable(role = Role.Button) { applySettings(opt.key, curSize, curBold, curItalic) },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
                                 opt.label,
                                 color = if (isSelected) Color.White else pal.text,
-                                fontSize = 13.sp,
+                                fontSize = Type.body,
                                 maxLines = 1,
                                 fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
                                 fontFamily = AppFonts.composeFamily(opt.key)
@@ -3728,27 +3728,27 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
         // 2. 굵게, 기울이기 토글
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
-                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp))
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(Radius.small))
                     .background(if (curBold) pal.accentSoft else pal.bg)
-                    .border(1.dp, if (curBold) pal.accent else pal.line, RoundedCornerShape(8.dp))
+                    .border(1.dp, if (curBold) pal.accent else pal.line, RoundedCornerShape(Radius.small))
                     .clickable(role = Role.Button) { applySettings(curFont, curSize, !curBold, curItalic) },
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LineIcon(Ico.BOLD, if (curBold) pal.accent else pal.text, size = 18.dp)
-                    Text("굵게", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = if (curBold) pal.accent else pal.text)
+                    LineIcon(Ico.BOLD, if (curBold) pal.accent else pal.text, size = Dim.iconMedium)
+                    Text("굵게", fontSize = Type.body, fontWeight = FontWeight.Bold, color = if (curBold) pal.accent else pal.text)
                 }
             }
             Box(
-                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp))
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(Radius.small))
                     .background(if (curItalic) pal.accentSoft else pal.bg)
-                    .border(1.dp, if (curItalic) pal.accent else pal.line, RoundedCornerShape(8.dp))
+                    .border(1.dp, if (curItalic) pal.accent else pal.line, RoundedCornerShape(Radius.small))
                     .clickable(role = Role.Button) { applySettings(curFont, curSize, curBold, !curItalic) },
                 contentAlignment = Alignment.Center
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    LineIcon(Ico.ITALIC, if (curItalic) pal.accent else pal.text, size = 18.dp)
-                    Text("기울이기", fontSize = 13.sp, fontStyle = FontStyle.Italic, color = if (curItalic) pal.accent else pal.text)
+                    LineIcon(Ico.ITALIC, if (curItalic) pal.accent else pal.text, size = Dim.iconMedium)
+                    Text("기울이기", fontSize = Type.body, fontStyle = FontStyle.Italic, color = if (curItalic) pal.accent else pal.text)
                 }
             }
         }
@@ -3756,8 +3756,8 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
         // 3. 글자 크기
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("글자 크기", fontSize = 12.sp, color = pal.muted)
-                Text("${curSize.roundToInt()}pt", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.accent)
+                Text("글자 크기", fontSize = Type.caption, color = pal.muted)
+                Text("${curSize.roundToInt()}pt", fontSize = Type.caption, fontWeight = FontWeight.Bold, color = pal.accent)
             }
             Slider(
                 value = curSize,
@@ -3768,7 +3768,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
 
         // 4. 미리보기
         Box(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.small))
                 .background(pal.bg).padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -3806,8 +3806,8 @@ private fun PagePanel(
         modifier.width(panelWidth).fillMaxHeight().shadow(16.dp).background(pal.surface).pointerInput(Unit) { detectTapGestures { } }.padding(top = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("페이지", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            IconBtn(if (isGrid) Ico.PAGES else Ico.GRID, "페이지 보기 방식", { isGrid = !isGrid }, modifier = Modifier.size(36.dp), tint = if (isGrid) pal.accent else pal.muted, size = 18.dp, state = if (isGrid) "격자" else "목록")
+            Text("페이지", Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
+            IconBtn(if (isGrid) Ico.PAGES else Ico.GRID, "페이지 보기 방식", { isGrid = !isGrid }, modifier = Modifier.size(36.dp), tint = if (isGrid) pal.accent else pal.muted, size = Dim.iconMedium, state = if (isGrid) "격자" else "목록")
             Spacer(Modifier.width(4.dp))
             FilterChip(marksOnly, { marksOnly = !marksOnly }, label = { Text("북마크") })
         }
@@ -3828,23 +3828,23 @@ private fun PagePanel(
                 }
                 item(key = "add") {
                     Row(
-                        Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, pal.line, RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(Radius.medium)).border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                             .clickable(role = Role.Button) { ed.insertPage(ed.pages.size, ed.pages.last().bg.takeIf { ed.pages.last().pdfPage < 0 } ?: "lined"); ed.animateGoTo(ed.pages.lastIndex) },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
-                        LineIcon(Ico.PAGE_PLUS, pal.muted, size = 20.dp)
-                        Text("빈 페이지", fontSize = 13.sp, color = pal.muted)
+                        LineIcon(Ico.PAGE_PLUS, pal.muted, size = Dim.icon)
+                        Text("빈 페이지", fontSize = Type.body, color = pal.muted)
                     }
                 }
                 item(key = "addTemplate") {
                     Row(
-                        Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(10.dp)).background(pal.accentSoft)
-                            .border(1.dp, pal.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                        Modifier.fillMaxWidth().height(120.dp).clip(RoundedCornerShape(Radius.medium)).background(pal.accentSoft)
+                            .border(1.dp, pal.accent.copy(alpha = 0.35f), RoundedCornerShape(Radius.medium))
                             .clickable(role = Role.Button) { openTemplates(ed.pages.size) },
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
-                        LineIcon(Ico.PAGES, pal.accent, size = 20.dp)
-                        Text("템플릿 불러오기", fontSize = 13.sp, color = pal.accent, fontWeight = FontWeight.SemiBold)
+                        LineIcon(Ico.PAGES, pal.accent, size = Dim.icon)
+                        Text("템플릿 불러오기", fontSize = Type.body, color = pal.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -3860,21 +3860,21 @@ private fun PagePanel(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
-                            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(10.dp)).border(1.dp, pal.line, RoundedCornerShape(10.dp))
+                            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(Radius.medium)).border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                                 .clickable(role = Role.Button) { ed.insertPage(ed.pages.size, ed.pages.last().bg.takeIf { ed.pages.last().pdfPage < 0 } ?: "lined"); ed.animateGoTo(ed.pages.lastIndex) },
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         ) {
-                            LineIcon(Ico.PAGE_PLUS, pal.muted, size = 18.dp)
-                            Text("빈 페이지", fontSize = 13.sp, color = pal.muted)
+                            LineIcon(Ico.PAGE_PLUS, pal.muted, size = Dim.iconMedium)
+                            Text("빈 페이지", fontSize = Type.body, color = pal.muted)
                         }
                         Row(
-                            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(10.dp)).background(pal.accentSoft)
-                                .border(1.dp, pal.accent.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                            Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(Radius.medium)).background(pal.accentSoft)
+                                .border(1.dp, pal.accent.copy(alpha = 0.35f), RoundedCornerShape(Radius.medium))
                                 .clickable(role = Role.Button) { openTemplates(ed.pages.size) },
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         ) {
-                            LineIcon(Ico.PAGES, pal.accent, size = 18.dp)
-                            Text("템플릿 추가", fontSize = 13.sp, color = pal.accent, fontWeight = FontWeight.SemiBold)
+                            LineIcon(Ico.PAGES, pal.accent, size = Dim.iconMedium)
+                            Text("템플릿 추가", fontSize = Type.body, color = pal.accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -3905,7 +3905,7 @@ private fun PageItem(ed: EditorState, pdf: PdfDoc?, renderer: CanvasStrokeRender
             c.restore()
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("${i + 1}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal, color = if (isCur) pal.accent else pal.muted)
+            Text("${i + 1}", Modifier.weight(1f), fontSize = Type.body, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal, color = if (isCur) pal.accent else pal.muted)
             IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(p) }, tint = if (p.mark) pal.accent else pal.muted, size = 17.dp, weight = if (p.mark) 2.8f else 1.8f, state = onOff(p.mark))
             IconBtn(Ico.PAGE_PLUS, "아래에 페이지 추가", { ed.insertPage(i + 1, p.bg.takeIf { p.pdfPage < 0 } ?: "lined") }, size = 17.dp)
             // 나머지는 ⋯ 메뉴로: 한 줄에 48dp 버튼 6개는 격자 칸에 들어가지 않는다
@@ -3942,7 +3942,7 @@ private fun SettingsPanel(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("설정", Modifier.weight(1f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("설정", Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
             IconBtn(Ico.CLOSE, "닫기", close)
         }
 
@@ -3950,8 +3950,8 @@ private fun SettingsPanel(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("두 쪽 보기", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                    Text("두 페이지씩 나란히 표시", fontSize = 12.sp, color = pal.muted)
+                    Text("두 쪽 보기", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                    Text("두 페이지씩 나란히 표시", fontSize = Type.caption, color = pal.muted)
                 }
                 Switch(ed.spread, { ed.showSpread(!ed.spread) })
             }
@@ -3959,7 +3959,7 @@ private fun SettingsPanel(
 
         // 축소 시 좌우 정렬
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("페이지 가로 정렬 (여백 위치)", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.muted)
+            Text("페이지 가로 정렬 (여백 위치)", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(ed.pageAlign == PageAlign.LEFT, { ed.setAlignment(PageAlign.LEFT) }, label = { Text("왼쪽") })
                 FilterChip(ed.pageAlign == PageAlign.CENTER, { ed.setAlignment(PageAlign.CENTER) }, label = { Text("가운데") })
@@ -3970,14 +3970,14 @@ private fun SettingsPanel(
         // 배경 서식 (PDF 페이지가 아닐 때)
         if (cur.pdfPage < 0) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${ed.current + 1}쪽 배경", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.muted)
+                Text("${ed.current + 1}쪽 배경", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     BACKGROUNDS.forEach { (id, label) ->
                         FilterChip(cur.bg == id, { ed.setBg(listOf(cur), id) }, label = { Text(label) })
                     }
                 }
                 Box {
-                    TextButton(onClick = { bgMenu = true }) { Text("모든 빈 페이지에 배경 일괄 적용…", fontSize = 13.sp) }
+                    TextButton(onClick = { bgMenu = true }) { Text("모든 빈 페이지에 배경 일괄 적용…", fontSize = Type.body) }
                     Menu(bgMenu, { bgMenu = false }) {
                         BACKGROUNDS.forEach { (id, label) ->
                             MenuItem(label) { ed.setBg(ed.pages.filter { it.pdfPage < 0 }, id) }
@@ -3990,8 +3990,8 @@ private fun SettingsPanel(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("무한 캔버스", fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
-                        Text("내용에 맞춰 상하좌우로 캔버스가 확장되며 여백을 자유롭게 이동", fontSize = 12.sp, color = pal.muted)
+                        Text("무한 캔버스", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                        Text("내용에 맞춰 상하좌우로 캔버스가 확장되며 여백을 자유롭게 이동", fontSize = Type.caption, color = pal.muted)
                     }
                     Switch(cur.grow, { ed.setGrow(cur, it) })
                 }
@@ -4000,56 +4000,56 @@ private fun SettingsPanel(
 
         // 페이지 템플릿 관리
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("페이지 템플릿", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.muted)
+            Text("페이지 템플릿", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(Radius.medium))
                     .background(pal.accentSoft)
-                    .border(1.dp, pal.accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
+                    .border(1.dp, pal.accent.copy(alpha = 0.4f), RoundedCornerShape(Radius.medium))
                     .clickable(role = Role.Button) { saveTemplate() },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LineIcon(Ico.PAGE_PLUS, pal.accent, size = 18.dp)
+                LineIcon(Ico.PAGE_PLUS, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("현재 페이지를 템플릿으로 저장", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.accent)
+                Text("현재 페이지를 템플릿으로 저장", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
             }
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(Radius.medium))
                     .background(pal.surface)
-                    .border(1.dp, pal.line, RoundedCornerShape(10.dp))
+                    .border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                     .clickable(role = Role.Button) { openTemplates() },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LineIcon(Ico.PAGES, pal.text, size = 18.dp)
+                LineIcon(Ico.PAGES, pal.text, size = Dim.iconMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("템플릿에서 새 페이지 추가…", fontSize = 13.sp, fontWeight = FontWeight.Medium, color = pal.text)
+                Text("템플릿에서 새 페이지 추가…", fontSize = Type.body, fontWeight = FontWeight.Medium, color = pal.text)
             }
         }
 
         // 내보내기: PDF 내보내기 버튼
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("내보내기", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = pal.muted)
+            Text("내보내기", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(
                 Modifier
                     .fillMaxWidth()
                     .heightIn(min = 44.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .border(1.dp, pal.line, RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(Radius.medium))
+                    .border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                     .background(pal.surface)
                     .clickable(role = Role.Button) { close(); export() },
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                LineIcon(Ico.EXPORT, pal.accent, size = 18.dp)
+                LineIcon(Ico.EXPORT, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("PDF로 내보내기", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = pal.text)
+                Text("PDF로 내보내기", fontSize = Type.body, fontWeight = FontWeight.Medium, color = pal.text)
             }
         }
     }
@@ -4116,9 +4116,9 @@ private fun RulerView(ed: EditorState) {
         Modifier.offset { IntOffset((ed.rulerCenter.x - wPx / 2f).roundToInt(), (ed.rulerCenter.y - hPx / 2f).roundToInt()) }
             .size(rulerW, rulerH)
             .graphicsLayer { rotationZ = ed.rulerAngle }
-            .shadow(12.dp, RoundedCornerShape(12.dp))
-            .background(pal.surface.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
-            .border(1.5.dp, pal.line, RoundedCornerShape(12.dp))
+            .shadow(12.dp, RoundedCornerShape(Radius.medium))
+            .background(pal.surface.copy(alpha = 0.85f), RoundedCornerShape(Radius.medium))
+            .border(1.5.dp, pal.line, RoundedCornerShape(Radius.medium))
             .pointerInput(ed.tool) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -4178,11 +4178,11 @@ private fun RulerView(ed: EditorState) {
             contentAlignment = Alignment.Center
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("◀ ${(ed.rulerAngle.roundToInt() % 360)}° ▶", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = pal.accent)
+                Text("◀ ${(ed.rulerAngle.roundToInt() % 360)}° ▶", fontSize = Type.caption, fontWeight = FontWeight.Bold, color = pal.accent)
                 Text("회전", fontSize = 10.sp, color = pal.muted)
             }
         }
-        IconBtn(Ico.CLOSE, "자 닫기", { ed.showRuler = false }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(32.dp), tint = pal.muted, size = 16.dp)
+        IconBtn(Ico.CLOSE, "자 닫기", { ed.showRuler = false }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(32.dp), tint = pal.muted, size = Dim.iconSmall)
     }
 }
 
@@ -4245,7 +4245,7 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
             )
         }
         Box(
-            Modifier.align(Alignment.CenterEnd).offset(x = 6.dp).size(12.dp, 32.dp).background(pal.accent, RoundedCornerShape(6.dp))
+            Modifier.align(Alignment.CenterEnd).offset(x = 6.dp).size(12.dp, 32.dp).background(pal.accent, RoundedCornerShape(Radius.small))
                 .pointerInput(t) {
                     detectDragGestures(
                         onDragStart = { dragStart = floatArrayOf(t.x, t.y, t.w) },
@@ -4277,8 +4277,8 @@ private fun TemplatePickerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("페이지 템플릿 선택", fontWeight = FontWeight.Bold, fontSize = 18.sp)
-                IconBtn(Ico.CLOSE, "닫기", onDismiss, modifier = Modifier.size(32.dp), tint = pal.muted, size = 18.dp)
+                Text("페이지 템플릿 선택", fontWeight = FontWeight.Bold, fontSize = Type.title)
+                IconBtn(Ico.CLOSE, "닫기", onDismiss, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconMedium)
             }
         },
         text = {
@@ -4313,13 +4313,13 @@ private fun TemplatePickerDialog(
                             LineIcon(Ico.PAGES, pal.muted, size = 36.dp)
                             Text(
                                 "저장된 내 템플릿이 없습니다.",
-                                fontSize = 14.sp,
+                                fontSize = Type.body,
                                 fontWeight = FontWeight.Medium,
                                 color = pal.muted
                             )
                             Text(
                                 "설정 메뉴의 [현재 페이지를 템플릿으로 저장]으로\n나만의 양식을 언제든 등록할 수 있습니다.",
-                                fontSize = 12.sp,
+                                fontSize = Type.caption,
                                 color = pal.muted,
                                 textAlign = TextAlign.Center
                             )
@@ -4373,9 +4373,9 @@ private fun TemplateCardItem(
     Column(
         Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(RoundedCornerShape(Radius.medium))
             .background(pal.surface)
-            .border(1.dp, pal.line, RoundedCornerShape(10.dp))
+            .border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
             .clickable(onClick = onClick, role = Role.Button)
             .padding(8.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -4384,9 +4384,9 @@ private fun TemplateCardItem(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(3f / 4f)
-                .clip(RoundedCornerShape(6.dp))
+                .clip(RoundedCornerShape(Radius.small))
                 .background(Color.White)
-                .border(0.5.dp, pal.line, RoundedCornerShape(6.dp)),
+                .border(0.5.dp, pal.line, RoundedCornerShape(Radius.small)),
             contentAlignment = Alignment.Center
         ) {
             if (thumbBmp != null) {
@@ -4409,13 +4409,13 @@ private fun TemplateCardItem(
             }
 
             if (onDelete != null) {
-                IconBtn(Ico.TRASH, "삭제", onDelete, modifier = Modifier.align(Alignment.TopEnd).size(28.dp).padding(2.dp), tint = pal.danger, size = 16.dp)
+                IconBtn(Ico.TRASH, "삭제", onDelete, modifier = Modifier.align(Alignment.TopEnd).size(28.dp).padding(2.dp), tint = pal.danger, size = Dim.iconSmall)
             }
         }
 
         Text(
             template.name,
-            fontSize = 13.sp,
+            fontSize = Type.body,
             fontWeight = FontWeight.SemiBold,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
@@ -4427,7 +4427,7 @@ private fun TemplateCardItem(
                 "dot" -> "점선 노트"
                 else -> "빈 종이"
             },
-            fontSize = 11.sp,
+            fontSize = Type.caption,
             color = pal.muted
         )
     }

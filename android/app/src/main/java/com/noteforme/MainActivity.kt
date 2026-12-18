@@ -423,6 +423,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                                 Spacer(Modifier.width(6.dp))
                                 Text(S.get(R.string.lib_import), fontSize = Type.body)
                             }
+                            if (SampleData.available) OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { SampleData.create(store, (ctx as MainActivity).getPreferences(Context.MODE_PRIVATE)) } }) { Text("샘플 데이터 (디버그)", fontSize = Type.body) }
                             if (!inTrash) Button(
                                 onClick = { open(store.newNote(folder)) },
                                 modifier = Modifier.heightIn(min = 42.dp),
@@ -462,6 +463,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                             Spacer(Modifier.width(8.dp))
                             Text(S.get(R.string.lib_import_document), fontSize = Type.bodyLarge)
                         }
+                        if (SampleData.available) OutlinedButton(onClick = { scope.launch(Dispatchers.IO) { SampleData.create(store, (ctx as MainActivity).getPreferences(Context.MODE_PRIVATE)) } }) { Text("샘플 데이터 (디버그)", fontSize = Type.body) }
                         if (!inTrash) Button(onClick = { open(store.newNote(folder)) }, Modifier.heightIn(min = 44.dp), shape = RoundedCornerShape(Radius.medium)) {
                             LineIcon(Ico.PLUS, LocalContentColor.current, size = Dim.iconMedium, weight = 2.2f)
                             Spacer(Modifier.width(8.dp))

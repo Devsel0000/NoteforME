@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -154,6 +155,9 @@ fun LineIcon(path: String, tint: Color, modifier: Modifier = Modifier, size: Dp 
     Icon(v, null, modifier.size(size), tint = tint)
 }
 
+/** 터치 영역 최소 크기 */
+object Dim { val touch = 48.dp }
+
 /** 아이콘만 있는 버튼. label은 TalkBack이 읽는 이름(필수). 토글이면 state로 켜짐/꺼짐을 알린다 */
 @Composable
 fun IconBtn(
@@ -162,7 +166,8 @@ fun IconBtn(
 ) {
     androidx.compose.material3.IconButton(
         onClick = onClick,
-        modifier = modifier.semantics {
+        // 눈에 보이는 크기는 호출부 modifier가 정하되, 눌리는 영역은 항상 48dp 이상
+        modifier = Modifier.sizeIn(minWidth = Dim.touch, minHeight = Dim.touch).then(modifier).semantics {
             contentDescription = label
             if (state != null) stateDescription = state
         },
@@ -222,7 +227,7 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable MenuScop
 fun MenuScope.MenuItem(text: String, icon: String? = null, danger: Boolean = false, onClick: () -> Unit) {
     val c = if (danger) pal.danger else pal.text
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().heightIn(min = Dim.touch).clip(RoundedCornerShape(10.dp))
             .clickable(role = Role.Button) { close(); onClick() }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {

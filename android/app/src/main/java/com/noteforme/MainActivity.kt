@@ -99,6 +99,7 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -546,7 +547,7 @@ private fun FolderRow(
 ) {
     val accent = pal.accent
     Row(
-        modifier.fillMaxWidth().height(44.dp)
+        modifier.fillMaxWidth().height(Dim.touch)
             .alpha(if (dim) 0.4f else 1f)
             .drawWithContent { // 끌어 놓을 자리 표시: 앞/뒤 = 선, 안 = 테두리
                 drawContent()
@@ -564,7 +565,8 @@ private fun FolderRow(
     ) {
         if (onToggleCollapse != null) {
             Box(
-                Modifier.size(20.dp).clickable(onClick = onToggleCollapse, role = Role.Button),
+                Modifier.size(width = 32.dp, height = Dim.touch).clickable(onClick = onToggleCollapse, role = Role.Button)
+                    .semantics { contentDescription = "하위 폴더"; stateDescription = if (isCollapsed) "접힘" else "펼쳐짐" },
                 contentAlignment = Alignment.Center,
             ) {
                 Text(if (isCollapsed) "▶" else "▼", fontSize = 9.sp, color = pal.muted)

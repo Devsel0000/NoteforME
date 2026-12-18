@@ -53,6 +53,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -2652,7 +2653,7 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
 @Composable
 private fun BarButton(icon: String, label: String, on: Boolean = false, state: String? = null, onClick: () -> Unit) {
     Row(
-        Modifier.height(40.dp).clip(RoundedCornerShape(10.dp)).background(if (on) pal.accentSoft else Color.Transparent)
+        Modifier.height(Dim.touch).clip(RoundedCornerShape(10.dp)).background(if (on) pal.accentSoft else Color.Transparent)
             .clickable(onClick = onClick, role = Role.Button).semantics { if (state != null) stateDescription = state }.padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
@@ -3186,15 +3187,9 @@ private fun QuickColorPicker(ed: EditorState, store: Store) {
     ) {
         Swatches.forEach { colorInt ->
             val isSelected = curColor == colorInt
+            // 눈에 보이는 원은 24dp 그대로, 눌리는 영역은 세로 48dp (가로는 한 줄에 10개라 간격만큼)
             Box(
-                Modifier.size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color(colorInt))
-                    .border(
-                        if (isSelected) 2.5.dp else 1.dp,
-                        if (isSelected) pal.accent else (if (colorInt == 0xFFFFFFFF.toInt()) pal.line else Color.Transparent),
-                        CircleShape
-                    )
+                Modifier.height(Dim.touch).width(24.dp)
                     .clickable(role = Role.Button) {
                         if (curPenIdx in ed.pens.indices) {
                             ed.pens[curPenIdx] = ed.pens[curPenIdx].copy(color = colorInt)
@@ -3202,7 +3197,16 @@ private fun QuickColorPicker(ed: EditorState, store: Store) {
                             store.saveIndex()
                         }
                     }
-                    .semantics { contentDescription = "색상 변경" }
+                    .semantics { contentDescription = "펜 색 #%06X".format(colorInt and 0xFFFFFF); stateDescription = if (isSelected) "선택됨" else "선택 안 됨" }
+                    .wrapContentSize()
+                    .size(24.dp)
+                    .clip(CircleShape)
+                    .background(Color(colorInt))
+                    .border(
+                        if (isSelected) 2.5.dp else 1.dp,
+                        if (isSelected) pal.accent else (if (colorInt == 0xFFFFFFFF.toInt()) pal.line else Color.Transparent),
+                        CircleShape
+                    )
             )
         }
     }
@@ -3478,10 +3482,12 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
             Swatches.forEach { c ->
                 val same = (c and 0xFFFFFF) == (pen.color and 0xFFFFFF)
                 Box(
-                    Modifier.size(24.dp).background(Color(c), CircleShape)
-                        .border(if (same) 3.dp else 1.dp, if (same) pal.accent else pal.line, CircleShape)
+                    Modifier.height(Dim.touch).width(24.dp)
                         .clickable(role = Role.Button) { set(pen.copy(color = (pen.color and 0xFF000000.toInt()) or (c and 0xFFFFFF))) }
                         .semantics { contentDescription = "펜 색 #%06X".format(c and 0xFFFFFF); stateDescription = if (same) "선택됨" else "선택 안 됨" }
+                        .wrapContentSize()
+                        .size(24.dp).background(Color(c), CircleShape)
+                        .border(if (same) 3.dp else 1.dp, if (same) pal.accent else pal.line, CircleShape)
                 )
             }
         }
@@ -3824,12 +3830,19 @@ private fun PageItem(ed: EditorState, pdf: PdfDoc?, renderer: CanvasStrokeRender
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${i + 1}", Modifier.weight(1f), fontSize = 13.sp, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal, color = if (isCur) pal.accent else pal.muted)
-            IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(p) }, Modifier.size(34.dp), tint = if (p.mark) pal.accent else pal.muted, size = 17.dp, weight = if (p.mark) 2.8f else 1.8f, state = onOff(p.mark))
-            IconBtn(Ico.PAGES, "템플릿으로 저장", onSaveTemplate, Modifier.size(34.dp), tint = pal.muted, size = 17.dp)
-            IconBtn(Ico.UP, "페이지 위로 이동", { ed.movePage(p, -1) }, Modifier.size(34.dp), enabled = i > 0, tint = if (i > 0) pal.text else pal.line, size = 17.dp)
-            IconBtn(Ico.DOWN, "페이지 아래로 이동", { ed.movePage(p, 1) }, Modifier.size(34.dp), enabled = i < ed.pages.lastIndex, tint = if (i < ed.pages.lastIndex) pal.text else pal.line, size = 17.dp)
-            IconBtn(Ico.PAGE_PLUS, "아래에 페이지 추가", { ed.insertPage(i + 1, p.bg.takeIf { p.pdfPage < 0 } ?: "lined") }, Modifier.size(34.dp), size = 17.dp)
-            IconBtn(Ico.TRASH, "페이지 삭제", { ed.deletePage(p) }, Modifier.size(34.dp), enabled = ed.pages.size > 1, tint = if (ed.pages.size > 1) pal.danger else pal.line, size = 17.dp)
+            IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(p) }, tint = if (p.mark) pal.accent else pal.muted, size = 17.dp, weight = if (p.mark) 2.8f else 1.8f, state = onOff(p.mark))
+            IconBtn(Ico.PAGE_PLUS, "아래에 페이지 추가", { ed.insertPage(i + 1, p.bg.takeIf { p.pdfPage < 0 } ?: "lined") }, size = 17.dp)
+            // 나머지는 ⋯ 메뉴로: 한 줄에 48dp 버튼 6개는 격자 칸에 들어가지 않는다
+            var pageMenu by remember { mutableStateOf(false) }
+            Box {
+                IconBtn(Ico.MORE, "페이지 메뉴", { pageMenu = true }, tint = pal.muted, size = 17.dp, weight = 2.6f)
+                Menu(pageMenu, { pageMenu = false }) {
+                    MenuItem("템플릿으로 저장", Ico.PAGES, onClick = onSaveTemplate)
+                    if (i > 0) MenuItem("위로 이동", Ico.UP) { ed.movePage(p, -1) }
+                    if (i < ed.pages.lastIndex) MenuItem("아래로 이동", Ico.DOWN) { ed.movePage(p, 1) }
+                    if (ed.pages.size > 1) MenuItem("페이지 삭제", Ico.TRASH, danger = true) { ed.deletePage(p) }
+                }
+            }
         }
     }
 }

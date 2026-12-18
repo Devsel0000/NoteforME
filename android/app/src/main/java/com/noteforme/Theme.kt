@@ -70,15 +70,21 @@ import kotlin.math.max
 data class Palette(
     val bg: Color, val surface: Color, val line: Color, val editorBg: Color, val bar: Color,
     val text: Color, val muted: Color, val accent: Color, val accentSoft: Color, val danger: Color, val dark: Boolean,
-)
+    val dangerSoft: Color, val onAccent: Color,
+) {
+    /** 비활성 아이콘/글자: muted를 흐리게 (pal.line은 대비 1.2~1.4:1이라 안 보임) */
+    val disabled: Color get() = muted.copy(alpha = 0.38f)
+}
 
 private val LightPalette = Palette(
     bg = Color(0xFFF3F3F0), surface = Color(0xFFFFFFFF), line = Color(0xFFE2E2DD), editorBg = Color(0xFFE4E4DF), bar = Color(0xFFF7F7F4),
     text = Color(0xFF1C1C1E), muted = Color(0xFF6B6B70), accent = Color(0xFF3048C4), accentSoft = Color(0xFFEEF0FA), danger = Color(0xFFA1261B), dark = false,
+    dangerSoft = Color(0xFFFBEAE8), onAccent = Color(0xFFFFFFFF),
 )
 private val DarkPalette = Palette(
     bg = Color(0xFF17181B), surface = Color(0xFF222429), line = Color(0xFF33363C), editorBg = Color(0xFF101113), bar = Color(0xFF1C1E22),
     text = Color(0xFFECECEE), muted = Color(0xFFA3A5AC), accent = Color(0xFF8C9EFF), accentSoft = Color(0xFF262C4A), danger = Color(0xFFFF8A80), dark = true,
+    dangerSoft = Color(0xFF3A2220), onAccent = Color(0xFF10163A),
 )
 
 private val LocalPalette = staticCompositionLocalOf { LightPalette }

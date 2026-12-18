@@ -960,7 +960,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     /** 앱 첫 실행 시 자동 생성되는 인터랙티브 시작 가이드북 */
     fun createWelcomeNote(): NoteMeta {
         val p1 = Page(595f, 842f, -1, "lined").apply {
-            texts += TextBox(40f, 60f, 515f, "Note for ME에 오신 것을 환영합니다! ✨", 22f, bold = true)
+            texts += TextBox(40f, 60f, 515f, "NoteforME에 오신 것을 환영합니다! ✨", 22f, bold = true)
             texts += TextBox(40f, 105f, 515f, "가장 빠르고 부드러운 필기 경험을 위해 만들어진 개인용 노트 앱입니다.\n종이 위를 연필로 슥슥 그어보세요.\n힘을 빼면 부드러운 스케치 선이, 꾹 누르면 진한 흑연 선이 나타납니다.\n펜을 눕히면(틸트) 넓은 흑연심으로 명암(Shading)을 칠할 수 있습니다.", 14f)
             texts += TextBox(40f, 225f, 515f, "👇 아래 빈 공간에 자유롭게 연필과 브러시를 테스트해보세요!", 13f, italic = true)
         }

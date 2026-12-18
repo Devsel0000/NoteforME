@@ -2631,8 +2631,8 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                 // 좌측: 편집 모드 전용 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (!ed.readOnly) {
-                        IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.line, size = 20.dp)
-                        IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.line, size = 20.dp)
+                        IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = 20.dp)
+                        IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = 20.dp)
                         if (level <= 2) {
                             BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
                             BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
@@ -2671,8 +2671,8 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
             if (!compact) {
                 // 3. 편집 모드 전용 도구
                 if (!ed.readOnly) {
-                    IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.line, size = 22.dp)
-                    IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.line, size = 22.dp)
+                    IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = 22.dp)
+                    IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = 22.dp)
                     if (level <= 2) {
                         BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
                         BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
@@ -2792,8 +2792,8 @@ private fun InNoteSearchBar(ed: EditorState) {
                     fontWeight = FontWeight.Medium
                 )
 
-                IconBtn(Ico.UP, "이전 검색 결과", { ed.prevSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.line, size = 18.dp)
-                IconBtn(Ico.DOWN, "다음 검색 결과", { ed.nextSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.line, size = 18.dp)
+                IconBtn(Ico.UP, "이전 검색 결과", { ed.prevSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = 18.dp)
+                IconBtn(Ico.DOWN, "다음 검색 결과", { ed.nextSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = 18.dp)
             }
 
             IconBtn(Ico.CLOSE, "검색 닫기", { ed.searchOpen = false; ed.performSearch("") }, modifier = Modifier.size(32.dp), size = 18.dp)
@@ -4117,8 +4117,8 @@ private fun RulerView(ed: EditorState) {
             .size(rulerW, rulerH)
             .graphicsLayer { rotationZ = ed.rulerAngle }
             .shadow(12.dp, RoundedCornerShape(12.dp))
-            .background(if (pal.dark) Color(0xD8252830) else Color(0xD8F8F9FA), RoundedCornerShape(12.dp))
-            .border(1.5.dp, if (pal.dark) Color(0x44FFFFFF) else Color(0x33000000), RoundedCornerShape(12.dp))
+            .background(pal.surface.copy(alpha = 0.85f), RoundedCornerShape(12.dp))
+            .border(1.5.dp, pal.line, RoundedCornerShape(12.dp))
             .pointerInput(ed.tool) {
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
@@ -4158,7 +4158,7 @@ private fun RulerView(ed: EditorState) {
         }
         Box(
             Modifier.size(72.dp).align(Alignment.Center).clip(CircleShape)
-                .background(if (pal.dark) Color(0xEE373A40) else Color(0xEEFFFFFF))
+                .background(pal.surface.copy(alpha = 0.93f))
                 .border(1.5.dp, pal.accent.copy(alpha = 0.5f), CircleShape)
                 .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->

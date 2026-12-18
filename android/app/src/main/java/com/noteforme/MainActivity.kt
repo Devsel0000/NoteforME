@@ -646,8 +646,8 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
         ) {
             thumb?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit) }
             if (n.pdfId != null) Text(
-                "PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFFB3261E),
-                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(Color(0xFFFBEAE8), RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
+                "PDF", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = pal.danger,
+                modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).background(pal.dangerSoft, RoundedCornerShape(6.dp)).padding(6.dp, 2.dp),
             )
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -759,7 +759,7 @@ private fun PhoneLibrary(
                 Modifier.size(56.dp).shadow(6.dp, RoundedCornerShape(18.dp)).background(pal.accent, RoundedCornerShape(18.dp))
                     .clip(RoundedCornerShape(18.dp)).clickable(role = Role.Button) { fab = !fab }.semantics { contentDescription = if (fab) "만들기 메뉴 닫기" else "만들기" },
                 contentAlignment = Alignment.Center,
-            ) { LineIcon(if (fab) Ico.CLOSE else Ico.PLUS, if (pal.dark) Color(0xFF10163A) else Color.White, size = 24.dp, weight = 2.2f) }
+            ) { LineIcon(if (fab) Ico.CLOSE else Ico.PLUS, pal.onAccent, size = 24.dp, weight = 2.2f) }
         }
     }
 }

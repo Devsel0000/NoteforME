@@ -10,16 +10,19 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
@@ -254,7 +257,7 @@ fun AppSnackHost(host: SnackbarHostState, modifier: Modifier = Modifier) {
 @Composable
 fun IconBtn(
     icon: String, label: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true,
-    tint: Color = pal.text, size: Dp = 20.dp, weight: Float = 1.8f, state: String? = null,
+    tint: Color = pal.text, size: Dp = 20.dp, weight: Float = 1.8f, state: String? = null, on: Boolean = false,
 ) {
     androidx.compose.material3.IconButton(
         onClick = onClick,
@@ -264,7 +267,13 @@ fun IconBtn(
             if (state != null) stateDescription = state
         },
         enabled = enabled,
-    ) { LineIcon(icon, tint, size = size, weight = weight) }
+    ) {
+        // on = 켜진 토글: 색뿐 아니라 모서리의 작은 점으로도 알림
+        Box(Modifier.size(size)) {
+            LineIcon(icon, tint, size = size, weight = weight)
+            if (on) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-3).dp).size(7.dp).background(pal.accent, CircleShape).border(1.dp, pal.bar, CircleShape))
+        }
+    }
 }
 
 /** 토글 상태 문구 */

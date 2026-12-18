@@ -134,11 +134,11 @@ class MainActivity : ComponentActivity() {
                         targetState = open,
                         transitionSpec = {
                             if (targetState != null) {
-                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.88f, animationSpec = tween(260)))
-                                    .togetherWith(fadeOut(tween(200)) + scaleOut(targetScale = 1.06f, animationSpec = tween(200)))
+                                (fadeIn(tween(260)) + scaleIn(initialScale = 0.95f, animationSpec = tween(260)))
+                                    .togetherWith(fadeOut(tween(200)) + scaleOut(targetScale = 1.03f, animationSpec = tween(200)))
                             } else {
-                                (fadeIn(tween(220)) + scaleIn(initialScale = 1.06f, animationSpec = tween(220)))
-                                    .togetherWith(fadeOut(tween(220)) + scaleOut(targetScale = 0.88f, animationSpec = tween(220)))
+                                (fadeIn(tween(220)) + scaleIn(initialScale = 1.03f, animationSpec = tween(220)))
+                                    .togetherWith(fadeOut(tween(220)) + scaleOut(targetScale = 0.95f, animationSpec = tween(220)))
                             }
                         },
                         label = "screen_transition"

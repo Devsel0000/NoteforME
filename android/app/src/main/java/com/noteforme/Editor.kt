@@ -305,6 +305,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     var fitZoom = 1f
     var tool by mutableStateOf<Tool>(Tool.P(0))
     var fingerDraw by mutableStateOf(false)
+    var reduceMotion by mutableStateOf(false) // 움직임 줄이기: 도구 팔레트의 관성·흔들림·젤리 끔 (앱 공통 설정)
     var version by mutableIntStateOf(0) // 바뀔 때마다 +1 → 자동 저장
     var focusText: TextBox? = null
     var editing by mutableStateOf<Pair<Page, TextBox>?>(null) // 키보드로 입력 중인 글상자
@@ -1699,6 +1700,7 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
             spread = prefs.getBoolean("spread_${meta0.id}", false)
             readOnly = prefs.getBoolean("read_${meta0.id}", false)
             nightMode = prefs.getBoolean("night_${meta0.id}", false)
+            reduceMotion = prefs.getBoolean("reduceMotion", false)
             eraserR = prefs.getFloat("eraserR", 12f)
             eraserPartial = prefs.getBoolean("eraserPartial", false)
             val alignName = prefs.getString("align_${meta0.id}", PageAlign.CENTER.name) ?: PageAlign.CENTER.name
@@ -2218,6 +2220,10 @@ private fun DraggableToolPaletteOverlay(
     var dragStartP by remember { mutableFloatStateOf(0f) }
     var dropStartOffset by remember { mutableStateOf(Offset.Zero) }
     var dropStartP by remember { mutableFloatStateOf(0f) }
+    // 움직임 줄이기: 앱 설정이 켜져 있거나 시스템 애니메이션 배율이 0이면 관성·흔들림·젤리를 끈다 (필기 입력과는 무관)
+    val ctxMotion = LocalContext.current
+    val systemNoAnim = remember { android.provider.Settings.Global.getFloat(ctxMotion.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
+    val calm = ed.reduceMotion || systemNoAnim
     val menuSlideAnim = remember { Animatable(1f) }
     val inertiaX = remember { Animatable(0f) }
     val inertiaY = remember { Animatable(0f) }
@@ -2237,18 +2243,18 @@ private fun DraggableToolPaletteOverlay(
         label = "bar_collapse"
     )
     val tiltAnim = animateFloatAsState(
-        targetValue = if (isBarDragging) (dragVel.x / 1600f).coerceIn(-1f, 1f) * 14f else 0f,
-        animationSpec = spring(dampingRatio = 0.55f, stiffness = 240f),
+        targetValue = if (isBarDragging && !calm) (dragVel.x / 1600f).coerceIn(-1f, 1f) * 7f else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 260f),
         label = "drag_tilt"
     )
     val swayXAnim = animateFloatAsState(
-        targetValue = if (isBarDragging) (-dragVel.x / 240f).coerceIn(-5.5f, 5.5f) else 0f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = 220f),
+        targetValue = if (isBarDragging && !calm) (-dragVel.x / 240f).coerceIn(-3f, 3f) else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 240f),
         label = "drag_sway_x"
     )
     val swayYAnim = animateFloatAsState(
-        targetValue = if (isBarDragging) (-dragVel.y / 240f).coerceIn(-5.5f, 5.5f) else 0f,
-        animationSpec = spring(dampingRatio = 0.50f, stiffness = 220f),
+        targetValue = if (isBarDragging && !calm) (-dragVel.y / 240f).coerceIn(-3f, 3f) else 0f,
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = 240f),
         label = "drag_sway_y"
     )
 
@@ -2395,8 +2401,8 @@ private fun DraggableToolPaletteOverlay(
                     translationY = inertiaY.value
                     rotationZ = wobbleRot.value
                     val j = jellyAnim.value
-                    scaleX = 1f + j * 0.045f
-                    scaleY = 1f - j * 0.035f
+                    scaleX = 1f + j * 0.02f
+                    scaleY = 1f - j * 0.015f
                 }
             },
         onDragStart = { posInVp ->
@@ -2437,28 +2443,31 @@ private fun DraggableToolPaletteOverlay(
                 .putFloat("barY", barPos.y)
                 .apply()
 
-            val launchVx = vx.coerceIn(-2200f, 2200f) * 0.14f
-            val launchVy = vy.coerceIn(-2200f, 2200f) * 0.14f
-            val rotVel = (vx / 14f).coerceIn(-110f, 110f).let {
-                if (abs(it) < 28f) (if (it >= 0f) 32f else -32f) else it
-            }
-            val speed = hypot(vx, vy).coerceIn(0f, 2400f)
-            val jellyVel = 1.0f + (speed / 2400f) * 1.4f
-            scope.launch {
-                inertiaX.snapTo(0f)
-                inertiaX.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 220f), initialVelocity = launchVx)
-            }
-            scope.launch {
-                inertiaY.snapTo(0f)
-                inertiaY.animateTo(0f, spring(dampingRatio = 0.48f, stiffness = 220f), initialVelocity = launchVy)
-            }
-            scope.launch {
-                wobbleRot.snapTo((vx / 260f).coerceIn(-4.5f, 4.5f))
-                wobbleRot.animateTo(0f, spring(dampingRatio = 0.36f, stiffness = 200f), initialVelocity = rotVel)
-            }
-            scope.launch {
-                jellyAnim.snapTo(0f)
-                jellyAnim.animateTo(0f, spring(dampingRatio = 0.40f, stiffness = 240f), initialVelocity = jellyVel)
+            // 놓은 뒤 관성·흔들림·젤리: 감쇠를 올리고 진폭을 줄임(예전 0.36~0.48 → 0.65~0.75). 움직임 줄이기면 건너뜀
+            if (!calm) {
+                val launchVx = vx.coerceIn(-2200f, 2200f) * 0.08f
+                val launchVy = vy.coerceIn(-2200f, 2200f) * 0.08f
+                val rotVel = (vx / 28f).coerceIn(-50f, 50f).let {
+                    if (abs(it) < 14f) (if (it >= 0f) 14f else -14f) else it
+                }
+                val speed = hypot(vx, vy).coerceIn(0f, 2400f)
+                val jellyVel = 0.6f + (speed / 2400f) * 0.6f
+                scope.launch {
+                    inertiaX.snapTo(0f)
+                    inertiaX.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 240f), initialVelocity = launchVx)
+                }
+                scope.launch {
+                    inertiaY.snapTo(0f)
+                    inertiaY.animateTo(0f, spring(dampingRatio = 0.75f, stiffness = 240f), initialVelocity = launchVy)
+                }
+                scope.launch {
+                    wobbleRot.snapTo((vx / 520f).coerceIn(-2f, 2f))
+                    wobbleRot.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 220f), initialVelocity = rotVel)
+                }
+                scope.launch {
+                    jellyAnim.snapTo(0f)
+                    jellyAnim.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 260f), initialVelocity = jellyVel)
+                }
             }
         },
         onDockChange = { mode ->
@@ -2469,13 +2478,15 @@ private fun DraggableToolPaletteOverlay(
                 menuSlideAnim.snapTo(0f)
                 menuSlideAnim.animateTo(1f, spring(dampingRatio = 0.72f, stiffness = 320f))
             }
-            scope.launch {
-                wobbleRot.snapTo(0f)
-                wobbleRot.animateTo(0f, spring(dampingRatio = 0.38f, stiffness = 210f), initialVelocity = 34f)
-            }
-            scope.launch {
-                jellyAnim.snapTo(0f)
-                jellyAnim.animateTo(0f, spring(dampingRatio = 0.42f, stiffness = 240f), initialVelocity = 1.1f)
+            if (!calm) {
+                scope.launch {
+                    wobbleRot.snapTo(0f)
+                    wobbleRot.animateTo(0f, spring(dampingRatio = 0.65f, stiffness = 220f), initialVelocity = 16f)
+                }
+                scope.launch {
+                    jellyAnim.snapTo(0f)
+                    jellyAnim.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 260f), initialVelocity = 0.6f)
+                }
             }
         },
         toggleSettings = { setPenSettings(!penSettings) }
@@ -2543,7 +2554,7 @@ private fun PageProgressLabel(ed: EditorState, store: Store) {
 @Composable
 private fun PageBookmarkButton(ed: EditorState, iconSize: androidx.compose.ui.unit.Dp) {
     ed.pages.getOrNull(ed.current)?.let { cp ->
-        IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(cp) }, tint = if (cp.mark) pal.accent else pal.muted, size = iconSize, weight = if (cp.mark) 2.8f else 1.8f, state = onOff(cp.mark))
+        IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(cp) }, tint = if (cp.mark) pal.accent else pal.muted, size = iconSize, weight = if (cp.mark) 2.8f else 1.8f, state = onOff(cp.mark), on = cp.mark)
     }
 }
 
@@ -2686,10 +2697,10 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
 
                 // 우측: 공통 문서 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.hideInks))
+                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.hideInks), on = ed.hideInks)
                     if (level <= 2) PageBookmarkButton(ed, 20.dp)
-                    IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.searchOpen))
-                    if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.nightMode))
+                    IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                    if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.nightMode), on = ed.nightMode)
                     if (level <= 1) {
                         BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
                         BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
@@ -2724,10 +2735,10 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                 }
 
                 // 4. 공통 문서 보기 도구
-                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.hideInks))
+                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.hideInks), on = ed.hideInks)
                 if (level <= 2) PageBookmarkButton(ed, 22.dp)
-                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen))
-                if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode))
+                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
                 if (level <= 1) {
                     BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
                     BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
@@ -2739,8 +2750,8 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                     TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
                 }
             } else {
-                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen))
-                IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode))
+                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
                 Box {
                     IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     Menu(more, { more = false }) {
@@ -2776,7 +2787,10 @@ private fun BarButton(icon: String, label: String, on: Boolean = false, state: S
             .padding(horizontal = if (showLabel) 10.dp else 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
-        LineIcon(icon, if (on) pal.accent else pal.text, size = Dim.icon)
+        Box(Modifier.size(Dim.icon)) {
+            LineIcon(icon, if (on) pal.accent else pal.text, size = Dim.icon)
+            if (on) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-3).dp).size(7.dp).background(pal.accent, CircleShape).border(1.dp, pal.bar, CircleShape)) // 색 말고 점으로도 켜짐 표시
+        }
         if (showLabel) Text(label, fontSize = Type.body, color = if (on) pal.accent else pal.text, maxLines = 1)
     }
 }
@@ -3115,7 +3129,7 @@ private fun ToolPalette(
                                 if (ed.tool == Tool.Text) toggleSettings() else ed.tool = Tool.Text
                             }
                             Box(Modifier.padding(vertical = 4.dp).width(24.dp).height(1.dp).background(pal.line))
-                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(36.dp), tint = if (ed.showRuler) pal.accent else pal.text, state = onOff(ed.showRuler))
+                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(36.dp), tint = if (ed.showRuler) pal.accent else pal.text, state = onOff(ed.showRuler), on = ed.showRuler)
                             Box(
                                 Modifier.padding(top = 2.dp).size(32.dp).clip(RoundedCornerShape(Radius.small)).border(1.dp, pal.line, RoundedCornerShape(Radius.small))
                                     .clickable(role = Role.Button) {
@@ -3178,7 +3192,7 @@ private fun ToolPalette(
                                 if (ed.tool == Tool.Text) toggleSettings() else ed.tool = Tool.Text
                             }
                             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
-                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(40.dp), tint = if (ed.showRuler) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.showRuler))
+                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(40.dp), tint = if (ed.showRuler) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.showRuler), on = ed.showRuler)
                             Box(
                                 Modifier.padding(start = 6.dp).size(36.dp).clip(RoundedCornerShape(Radius.medium)).border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                                     .clickable(role = Role.Button) {
@@ -4005,6 +4019,22 @@ private fun SettingsPanel(
                 }
                 Switch(ed.spread, { ed.showSpread(!ed.spread) })
             }
+        }
+
+        // 움직임 줄이기 (앱 공통)
+        val settingsCtx = LocalContext.current
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("움직임 줄이기", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                    Text("도구 모음을 놓을 때의 출렁임을 끕니다. 기기의 애니메이션 배율이 0이면 자동으로 꺼져요", fontSize = Type.caption, color = pal.muted)
+                }
+                Switch(ed.reduceMotion, {
+                    ed.reduceMotion = it
+                    (settingsCtx as? MainActivity)?.getPreferences(Context.MODE_PRIVATE)?.edit()?.putBoolean("reduceMotion", it)?.apply()
+                })
+            }
+            Text("앱 화면 색은 기기의 다크 모드를 따라가고, 야간 모드는 노트마다 따로 켜고 끕니다(종이와 필기 색만 바뀜).", fontSize = Type.caption, color = pal.muted)
         }
 
         // 축소 시 좌우 정렬

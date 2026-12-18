@@ -24,7 +24,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.Text
+import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -101,7 +103,16 @@ fun NoteTheme(content: @Composable () -> Unit) {
     } else {
         lightColorScheme(primary = p.accent, background = p.bg, surface = p.surface, surfaceContainerHigh = p.surface, onSurface = p.text, error = p.danger)
     }
-    MaterialTheme(colorScheme = scheme) {
+    val base = Typography()
+    val typography = base.copy(
+        bodyLarge = base.bodyLarge.copy(fontSize = Type.bodyLarge),
+        bodyMedium = base.bodyMedium.copy(fontSize = Type.body),
+        bodySmall = base.bodySmall.copy(fontSize = Type.caption),
+        labelLarge = base.labelLarge.copy(fontSize = Type.body),
+        labelMedium = base.labelMedium.copy(fontSize = Type.caption),
+    )
+    val shapes = Shapes(small = RoundedCornerShape(Radius.small), medium = RoundedCornerShape(Radius.medium), large = RoundedCornerShape(Radius.large))
+    MaterialTheme(colorScheme = scheme, typography = typography, shapes = shapes) {
         CompositionLocalProvider(LocalPalette provides p, LocalContentColor provides p.text, content = content)
     }
 }
@@ -161,8 +172,30 @@ fun LineIcon(path: String, tint: Color, modifier: Modifier = Modifier, size: Dp 
     Icon(v, null, modifier.size(size), tint = tint)
 }
 
-/** 터치 영역 최소 크기 */
-object Dim { val touch = 48.dp }
+/** 디자인 토큰. 사용 빈도 집계(MainActivity+Editor+Theme): 글자 13sp 38회·14sp 17회·12sp 14회·15sp 12회·16sp 3회 등 → 5단계로 흡수 */
+object Type {
+    val caption = 12.sp // 11, 12
+    val body = 14.sp // 13, 14
+    val bodyLarge = 16.sp // 15, 16, 17
+    val title = 20.sp // 18, 20, 21, 22
+    val display = 24.sp
+}
+
+/** 모서리: 6·8 → small, 10·12·14 → medium, 16·18·20 → large (2·4·24dp는 썸네일·핸들 같은 예외라 그대로) */
+object Radius {
+    val small = 8.dp
+    val medium = 12.dp
+    val large = 18.dp
+}
+
+/** 크기: 터치 영역 최소와 아이콘 크기 */
+object Dim {
+    val touch = 48.dp
+    val iconSmall = 16.dp
+    val iconMedium = 18.dp
+    val icon = 20.dp
+    val iconLarge = 22.dp
+}
 
 /** 아이콘만 있는 버튼. label은 TalkBack이 읽는 이름(필수). 토글이면 state로 켜짐/꺼짐을 알린다 */
 @Composable
@@ -210,7 +243,7 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable MenuScop
         val p by t.animateFloat(
             { if (targetState) spring(dampingRatio = 0.72f, stiffness = 520f) else tween(110) }, label = "open",
         ) { if (it) 1f else 0f }
-        val shape = RoundedCornerShape(14.dp)
+        val shape = RoundedCornerShape(Radius.medium)
         Column(
             Modifier
                 .graphicsLayer {
@@ -233,12 +266,12 @@ fun Menu(expanded: Boolean, onDismiss: () -> Unit, content: @Composable MenuScop
 fun MenuScope.MenuItem(text: String, icon: String? = null, danger: Boolean = false, onClick: () -> Unit) {
     val c = if (danger) pal.danger else pal.text
     Row(
-        Modifier.fillMaxWidth().heightIn(min = Dim.touch).clip(RoundedCornerShape(10.dp))
+        Modifier.fillMaxWidth().heightIn(min = Dim.touch).clip(RoundedCornerShape(Radius.medium))
             .clickable(role = Role.Button) { close(); onClick() }.padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        if (icon != null) LineIcon(icon, if (danger) c else pal.muted, size = 18.dp)
-        Text(text, fontSize = 15.sp, color = c, maxLines = 1)
+        if (icon != null) LineIcon(icon, if (danger) c else pal.muted, size = Dim.iconMedium)
+        Text(text, fontSize = Type.bodyLarge, color = c, maxLines = 1)
     }
 }
 

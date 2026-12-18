@@ -19,6 +19,7 @@ android {
 dependencies {
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
     implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material3:material3-window-size-class")
     implementation("androidx.activity:activity-compose:1.13.0")
     implementation("androidx.ink:ink-authoring:1.0.0")
     implementation("androidx.ink:ink-brush:1.0.0")

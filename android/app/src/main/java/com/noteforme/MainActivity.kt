@@ -182,6 +182,7 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
     }
 }
 
+@OptIn(androidx.compose.material3.windowsizeclass.ExperimentalMaterial3WindowSizeClassApi::class)
 @Composable
 private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
     var folder by remember { mutableStateOf<String?>(null) }
@@ -254,8 +255,10 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
     }
 
     val config = LocalConfiguration.current
-    val compact = config.screenWidthDp < 600
+    val compact = config.screenWidthDp < 600  // 폰 레이아웃 기준(Compact)
     val isPortrait = config.orientation == Configuration.ORIENTATION_PORTRAIT
+    // B5: 폭 등급(Expanded ≥ 840dp)일 때만 상시 사이드바. 그 외(세로 태블릿·분할 화면·접힌 폴더블)는 토글 오버레이.
+    val wide = androidx.compose.material3.windowsizeclass.WindowSizeClass.calculateFromSize(androidx.compose.ui.unit.DpSize(config.screenWidthDp.dp, config.screenHeightDp.dp)).widthSizeClass == androidx.compose.material3.windowsizeclass.WindowWidthSizeClass.Expanded
     var sidebarOpen by remember { mutableStateOf(false) }
 
     val notesSnapshot = store.notes.toList()
@@ -268,7 +271,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
         foldersSnapshot.groupingBy { it.parentId }.eachCount()
     }
 
-    if (!compact && isPortrait && sidebarOpen) {
+    if (!compact && !wide && sidebarOpen) {
         BackHandler { sidebarOpen = false }
     }
 
@@ -302,7 +305,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                 hint = if (dragId != null && target != null && target.first == null) 0 else null,
             ) {
                 folder = null
-                if (isPortrait) sidebarOpen = false
+                if (!wide) sidebarOpen = false
             }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 20.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(S.get(R.string.lib_folders), Modifier.weight(1f), fontSize = Type.caption, color = pal.muted, fontWeight = FontWeight.SemiBold)
@@ -333,13 +336,13 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                     onToggleCollapse = if (hasChildren) { { collapsedFolders = if (isCollapsed) collapsedFolders - f.id else collapsedFolders + f.id } } else null,
                 ) {
                     folder = f.id
-                    if (isPortrait) sidebarOpen = false
+                    if (!wide) sidebarOpen = false
                 }
             }
             if (store.folders.isEmpty()) DashedButton(S.get(R.string.lib_create_a_new_folder), Ico.FOLDER_PLUS, Modifier.fillMaxWidth().padding(top = 4.dp)) { createIn(null) }
             FolderRow(S.get(R.string.lib_trash), Ico.TRASH, store.trashedNotes.size, inTrash, 0, null, {}, Modifier.padding(top = 12.dp)) {
                 folder = TRASH
-                if (isPortrait) sidebarOpen = false
+                if (!wide) sidebarOpen = false
             }
             Spacer(Modifier.weight(1f).height(24.dp))
             Row(
@@ -361,7 +364,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
         val contentPaddingV = if (isPortrait) 16.dp else 24.dp
 
         Row(Modifier.fillMaxSize()) {
-            if (!isPortrait) {
+            if (wide) {
                 // 가로 모드 태블릿: 좌측 고정 사이드바
                 val line = pal.line
                 SidebarView(
@@ -376,7 +379,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                 Modifier.weight(1f).fillMaxHeight().padding(horizontal = contentPaddingH, vertical = contentPaddingV),
                 verticalArrangement = Arrangement.spacedBy(if (isPortrait) 16.dp else 24.dp)
             ) {
-                if (isPortrait) {
+                if (!wide) {
                     // [세로 모드 태블릿: 2줄 헤더]
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Row(
@@ -528,7 +531,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
         }
 
         // 세로 모드 태블릿: 오버레이 사이드바 (딤 배경 + 슬라이딩 드로어)
-        if (isPortrait && sidebarOpen) {
+        if (!wide && sidebarOpen) {
             Box(
                 Modifier.fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.45f))

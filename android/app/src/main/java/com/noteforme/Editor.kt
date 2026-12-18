@@ -148,6 +148,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -2529,9 +2530,15 @@ private fun DraggableToolPaletteOverlay(
             }
             IntOffset(x, max(0, y))
         }.onSizeChanged { panelSize = it }
-        if (sel is Tool.P) PenSettings(ed, sel.i, mod) { setPenSettings(false); store.saveIndex() }
+        // 패널이 도구바·상단 바를 덮지 않게: 도구바를 뺀 남은 높이만 쓰고, 넘치면 안에서 스크롤
+        val dn = LocalDensity.current
+        val sideDock = dockMode == DockMode.LEFT || dockMode == DockMode.RIGHT
+        val availPx = ed.viewH - (if (sideDock) 2 * margin else barSize.height + 3 * margin)
+        val panelMaxH = with(dn) { availPx.coerceAtLeast(160f).toDp() }
+        val wideOk = !sideDock && ed.viewW >= with(dn) { 640.dp.toPx() }
+        if (sel is Tool.P) PenSettings(ed, sel.i, mod, panelMaxH, wideOk) { setPenSettings(false); store.saveIndex() }
         else if (sel == Tool.Eraser) EraserSettings(ed, mod) { setPenSettings(false) }
-        else if (sel == Tool.Text) TextSettings(ed, mod) { setPenSettings(false) }
+        else if (sel == Tool.Text) TextSettings(ed, mod, panelMaxH) { setPenSettings(false) }
     }
 }
 
@@ -3594,27 +3601,24 @@ private fun ImageCropDialog(
 }
 
 @Composable
-private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -> Unit) {
+private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, maxH: Dp, wide: Boolean, close: () -> Unit) {
     val pen = ed.pens[i]
     fun set(p: Pen) { ed.pens[i] = p }
-    val maxH = with(LocalDensity.current) { (ed.viewH - 24.dp.toPx()).toDp() }
     val alpha = (pen.color ushr 24) / 255f
-    Column(
-        modifier.width(300.dp).heightIn(max = maxH).shadow(12.dp, RoundedCornerShape(Radius.large)).background(pal.surface, RoundedCornerShape(Radius.large))
-            .pointerInput(Unit) { detectTapGestures { } } // 패널 안을 눌러도 아래 필기 화면으로 전달되지 않게 (펜 설정이 꺼지던 문제)
-            .verticalScroll(rememberScrollState()).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, singleLine = true, modifier = Modifier.weight(1f), textStyle = TextStyle(fontSize = Type.bodyLarge))
-            Button(onClick = close) { Text(S.get(R.string.ed_done)) }
+
+    @Composable fun typeRow() = Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf("marker" to S.get(R.string.ed_ballpoint), "pencil" to S.get(R.string.ed_pencil), "pen" to S.get(R.string.ed_brush), "hl" to S.get(R.string.ed_highlighter)).forEach { (f, label) ->
+            val on = pen.family == f
+            Box(
+                Modifier.weight(1f).heightIn(min = Dim.touch - 8.dp).clip(RoundedCornerShape(Radius.small))
+                    .background(if (on) pal.accentSoft else pal.bg)
+                    .border(1.dp, if (on) pal.accent else pal.line, RoundedCornerShape(Radius.small))
+                    .clickable(role = Role.Button) { set(pen.copy(family = f, under = f == "hl")) },
+                contentAlignment = Alignment.Center
+            ) { Text(label, maxLines = 1, softWrap = false, fontSize = Type.body, color = if (on) pal.accent else pal.text, fontWeight = if (on) FontWeight.Bold else FontWeight.Normal) }
         }
-        PenPreview(pen)
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("marker" to S.get(R.string.ed_ballpoint), "pencil" to S.get(R.string.ed_pencil), "pen" to S.get(R.string.ed_brush), "hl" to S.get(R.string.ed_highlighter)).forEach { (f, label) ->
-                FilterChip(pen.family == f, { set(pen.copy(family = f, under = f == "hl")) }, label = { Text(label) })
-            }
-        }
+    }
+    @Composable fun swatchRow() = Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Swatches.forEach { c ->
                 val same = (c and 0xFFFFFF) == (pen.color and 0xFFFFFF)
@@ -3629,53 +3633,82 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
             }
         }
         if (ed.nightMode) Text(S.get(R.string.ed_in_night_mode_white), fontSize = Type.caption, color = pal.muted)
-        Column {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(S.get(R.string.ed_thickness), Modifier.weight(1f), fontSize = Type.body)
-                Text("%.1f pt".format(pen.size), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
-            }
-            Slider(
-                value = penSizeToSlider(pen.size),
-                onValueChange = { set(pen.copy(size = sliderToPenSize(it))) },
-                valueRange = 0f..1f,
-            )
-        }
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(S.get(R.string.ed_stabilizer), Modifier.weight(1f), fontSize = Type.body)
-                val smoothLabel = when {
-                    pen.smoothing <= 0.02f -> S.get(R.string.ed_off)
-                    pen.smoothing < 0.35f -> S.get(R.string.ed_light, (pen.smoothing * 100).roundToInt())
-                    pen.smoothing < 0.7f -> S.get(R.string.ed_medium, (pen.smoothing * 100).roundToInt())
-                    else -> S.get(R.string.ed_strong, (pen.smoothing * 100).roundToInt())
-                }
-                Text(smoothLabel, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = if (pen.smoothing > 0.02f) pal.accent else pal.muted)
-            }
-            Slider(
-                value = pen.smoothing,
-                onValueChange = { set(pen.copy(smoothing = (it * 20).roundToInt() / 20f)) },
-                valueRange = 0f..1f,
-            )
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0f to S.get(R.string.ed_off_2), 0.25f to S.get(R.string.ed_light_2), 0.5f to S.get(R.string.ed_medium_2), 0.85f to S.get(R.string.ed_strong_2)).forEach { (v, lbl) ->
-                    val sel = (pen.smoothing <= 0.02f && v == 0f) || (pen.smoothing > 0.02f && Math.abs(pen.smoothing - v) < 0.15f)
-                    FilterChip(
-                        selected = sel,
-                        onClick = { set(pen.copy(smoothing = v)) },
-                        label = { Text(lbl, fontSize = Type.caption) },
-                    )
-                }
-            }
-        }
-        Column {
-            Row { Text(S.get(R.string.ed_opacity), Modifier.weight(1f), fontSize = Type.body); Text("${(alpha * 100).roundToInt()}%", fontSize = Type.body, color = pal.muted) }
-            Slider(alpha, { set(pen.copy(color = ((it * 255).roundToInt() shl 24) or (pen.color and 0xFFFFFF))) }, valueRange = 0.05f..1f)
-        }
+    }
+    @Composable fun thicknessBlock() = Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(S.get(R.string.ed_paint_under_writing), Modifier.weight(1f), fontSize = Type.body)
-            Switch(pen.under, { set(pen.copy(under = it)) })
+            Text(S.get(R.string.ed_thickness), Modifier.weight(1f), fontSize = Type.body)
+            Text("%.1f pt".format(pen.size), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
         }
+        Slider(
+            value = penSizeToSlider(pen.size),
+            onValueChange = { set(pen.copy(size = sliderToPenSize(it))) },
+            valueRange = 0f..1f,
+        )
+    }
+    @Composable fun smoothBlock() = Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(S.get(R.string.ed_stabilizer), Modifier.weight(1f), fontSize = Type.body)
+            val smoothLabel = when {
+                pen.smoothing <= 0.02f -> S.get(R.string.ed_off)
+                pen.smoothing < 0.35f -> S.get(R.string.ed_light, (pen.smoothing * 100).roundToInt())
+                pen.smoothing < 0.7f -> S.get(R.string.ed_medium, (pen.smoothing * 100).roundToInt())
+                else -> S.get(R.string.ed_strong, (pen.smoothing * 100).roundToInt())
+            }
+            Text(smoothLabel, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = if (pen.smoothing > 0.02f) pal.accent else pal.muted)
+        }
+        Slider(
+            value = pen.smoothing,
+            onValueChange = { set(pen.copy(smoothing = (it * 20).roundToInt() / 20f)) },
+            valueRange = 0f..1f,
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(0f to S.get(R.string.ed_off_2), 0.25f to S.get(R.string.ed_light_2), 0.5f to S.get(R.string.ed_medium_2), 0.85f to S.get(R.string.ed_strong_2)).forEach { (v, lbl) ->
+                val sel = (pen.smoothing <= 0.02f && v == 0f) || (pen.smoothing > 0.02f && Math.abs(pen.smoothing - v) < 0.15f)
+                FilterChip(
+                    selected = sel,
+                    onClick = { set(pen.copy(smoothing = v)) },
+                    label = { Text(lbl, fontSize = Type.caption, maxLines = 1, softWrap = false) },
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+    @Composable fun opacityBlock() = Column {
+        Row { Text(S.get(R.string.ed_opacity), Modifier.weight(1f), fontSize = Type.body); Text("${(alpha * 100).roundToInt()}%", fontSize = Type.body, color = pal.muted) }
+        Slider(alpha, { set(pen.copy(color = ((it * 255).roundToInt() shl 24) or (pen.color and 0xFFFFFF))) }, valueRange = 0.05f..1f)
+    }
+    @Composable fun underRow() = Row(verticalAlignment = Alignment.CenterVertically) {
+        Text(S.get(R.string.ed_paint_under_writing), Modifier.weight(1f), fontSize = Type.body)
+        Switch(pen.under, { set(pen.copy(under = it)) })
+    }
+    @Composable fun deleteBtn() {
         if (ed.pens.size > 1) TextButton(onClick = { ed.pens.removeAt(i); ed.tool = Tool.P(0); close() }) { Text(S.get(R.string.ed_delete_this_pen), color = pal.danger) }
+    }
+
+    // 위·아래 도구바에서는 2단(왼쪽: 모양, 오른쪽: 수치)으로 펼쳐 높이를 줄이고, 넘치면 스크롤
+    Column(
+        modifier.width(if (wide) 600.dp else 300.dp).heightIn(max = maxH)
+            .shadow(12.dp, RoundedCornerShape(Radius.large)).background(pal.surface, RoundedCornerShape(Radius.large))
+            .pointerInput(Unit) { detectTapGestures { } } // 패널 안을 눌러도 아래 필기 화면으로 전달되지 않게 (펜 설정이 꺼지던 문제)
+            .verticalScroll(rememberScrollState()).padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, singleLine = true, modifier = Modifier.weight(1f), textStyle = TextStyle(fontSize = Type.bodyLarge))
+            Button(onClick = close) { Text(S.get(R.string.ed_done)) }
+        }
+        if (wide) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    PenPreview(pen); typeRow(); swatchRow(); underRow(); deleteBtn()
+                }
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    thicknessBlock(); opacityBlock(); smoothBlock()
+                }
+            }
+        } else {
+            PenPreview(pen); typeRow(); swatchRow(); thicknessBlock(); smoothBlock(); opacityBlock(); underRow(); deleteBtn()
+        }
     }
 }
 
@@ -3729,7 +3762,7 @@ private fun PenPreview(pen: Pen) {
 
 // ---------- 페이지 목록: 이동, 순서, 삭제, 추가 ----------
 @Composable
-private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit) {
+private fun TextSettings(ed: EditorState, modifier: Modifier, maxH: Dp, close: () -> Unit) {
     val curEditing = ed.editing?.second
     var curFont by remember(curEditing) { mutableStateOf(curEditing?.fontFamily ?: ed.textFontFamily) }
     var curSize by remember(curEditing) { mutableFloatStateOf(curEditing?.size ?: ed.textSize) }
@@ -3752,10 +3785,11 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
     }
 
     Column(
-        modifier.width(300.dp).shadow(12.dp, RoundedCornerShape(Radius.large))
+        modifier.width(300.dp).heightIn(max = maxH).shadow(12.dp, RoundedCornerShape(Radius.large))
             .background(pal.surface, RoundedCornerShape(Radius.large))
             .border(1.dp, pal.line, RoundedCornerShape(Radius.large))
-            .padding(14.dp),
+            .pointerInput(Unit) { detectTapGestures { } }
+            .verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {

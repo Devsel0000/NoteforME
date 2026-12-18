@@ -86,3 +86,18 @@
 - 산출: docs/글꼴-용량-검토.md.
 - 핵심 발견: ① 글꼴 8개는 원본 20.1MB지만 APK 안에서는 압축되어 약 7.6MB. ② 글꼴은 UI가 아니라 노트 글상자·PDF 내보내기·문서 변환에서만 사용. ③ 주아체는 이미 한글 2,367자만 포함. ④ fontTools로 KS X 1001 2,350자 서브셋을 계산하면 압축 기준 7.8→2.6MB(약 5.2MB 절감). ⑤ APK의 진짜 큰 덩어리는 classes.dex 합 24.7MB(R8 꺼짐). 추천: 서브셋(확장형)이되 R8과 PDF 폴백 확인을 먼저.
 - 못 한 것: 서브셋 적용·APK 실측·누락 테스트(3,000자 빈도표 없음).
+
+## [B4] 문자열 리소스 분리 + 영어 — 부분 완료(코드 기준)
+- 완료: MainActivity 102곳, Editor 220곳, Store 37곳(펜 이름·기본 템플릿·환영 노트·오류 문구 일부)을 strings.xml(values / values-en, 약 259개)로 이동. 비컴포저블은 S.get 사용. BACKGROUNDS·DEFAULT_PENS·BUILTIN_TEMPLATES는 로케일 반영을 위해 getter로 변경.
+- 의도적으로 한글 유지: 파서용 "쪽" 접미사 제거, Log 문구, 디버그 전용 "샘플 데이터" 항목, Store의 error("…") 내부 예외 5건, 주석.
+- 남은 것: Theme.kt 글꼴 이름 라벨 8개(APP_FONTS), Export.kt 1곳, DocumentConverter.kt 4곳, 미사용 리소스 ed_p 정리. 영어 글꼴 폴백(나눔 계열은 한글 중심)은 코드로만 점검, 실기기 확인 필요.
+- 확인: assembleDebug 통과. 못 한 것: 영어 UI 화면, 문구 길이로 인한 줄바꿈·잘림.
+- 커밋: 57374b6, 1acaff9, a366dd6
+
+## [B5] 큰 화면 — 부분 완료
+- 변경: build.gradle.kts에 material3-window-size-class 추가(BOM 관리, 동기화 성공), MainActivity 라이브러리의 사이드바 판단을 방향(isPortrait)에서 WindowWidthSizeClass.Expanded(≥840dp)로 변경.
+- 폭 등급별: Compact(<600dp) 폰 레이아웃 유지 / Medium(600~839dp) 사이드바 토글 오버레이 / Expanded 상시 사이드바 + 그리드. 노트 열기는 전체 화면 그대로(2분할 편집 없음).
+- 도구 팔레트 barPos는 화면 비율(0~1)로 저장·coerceIn 되어 창 폭이 바뀌어도 화면 안에 머무는 것으로 코드 확인. 폴더블 전환 시 상태 보존은 configChanges에 screenLayout이 이미 있어 재생성이 없는 것으로 코드만 확인.
+- 알려진 한계: 실험적 API(@OptIn) 사용. 에디터의 compact(<600dp) 기준은 그대로.
+- 확인: assembleDebug, testDebugUnitTest 통과. 못 한 것: 태블릿·분할 화면·폴더블 화면 전체.
+- 커밋: d615b46

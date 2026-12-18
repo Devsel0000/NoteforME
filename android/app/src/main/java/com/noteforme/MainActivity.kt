@@ -396,7 +396,7 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
                             if (inTrash) EmptyTrashButton(store)
                             if (!inTrash) OutlinedButton(
                                 onClick = { picker.launch(SUPPORTED_DOC_TYPES) },
-                                modifier = Modifier.height(42.dp),
+                                modifier = Modifier.heightIn(min = 42.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 border = BorderStroke(1.dp, pal.line),
                                 colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.surface, contentColor = pal.text),
@@ -408,7 +408,7 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
                             }
                             if (!inTrash) Button(
                                 onClick = { open(store.newNote(folder)) },
-                                modifier = Modifier.height(42.dp),
+                                modifier = Modifier.heightIn(min = 42.dp),
                                 shape = RoundedCornerShape(12.dp),
                                 contentPadding = PaddingValues(horizontal = 14.dp)
                             ) {
@@ -437,7 +437,7 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
                         SearchField(query, { query = it }, Modifier.width(260.dp))
                         if (inTrash) EmptyTrashButton(store)
                         if (!inTrash) OutlinedButton(
-                            onClick = { picker.launch(SUPPORTED_DOC_TYPES) }, Modifier.height(44.dp),
+                            onClick = { picker.launch(SUPPORTED_DOC_TYPES) }, Modifier.heightIn(min = 44.dp),
                             shape = RoundedCornerShape(12.dp), border = BorderStroke(1.dp, pal.line),
                             colors = ButtonDefaults.outlinedButtonColors(containerColor = pal.surface, contentColor = pal.text),
                         ) {
@@ -445,7 +445,7 @@ private fun Library(store: Store, open: (NoteMeta) -> Unit) {
                             Spacer(Modifier.width(8.dp))
                             Text("문서 가져오기", fontSize = 15.sp)
                         }
-                        if (!inTrash) Button(onClick = { open(store.newNote(folder)) }, Modifier.height(44.dp), shape = RoundedCornerShape(12.dp)) {
+                        if (!inTrash) Button(onClick = { open(store.newNote(folder)) }, Modifier.heightIn(min = 44.dp), shape = RoundedCornerShape(12.dp)) {
                             LineIcon(Ico.PLUS, LocalContentColor.current, size = 18.dp, weight = 2.2f)
                             Spacer(Modifier.width(8.dp))
                             Text("새 노트", fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -547,7 +547,7 @@ private fun FolderRow(
 ) {
     val accent = pal.accent
     Row(
-        modifier.fillMaxWidth().height(Dim.touch)
+        modifier.fillMaxWidth().heightIn(min = Dim.touch)
             .alpha(if (dim) 0.4f else 1f)
             .drawWithContent { // 끌어 놓을 자리 표시: 앞/뒤 = 선, 안 = 테두리
                 drawContent()
@@ -728,14 +728,14 @@ private fun PhoneLibrary(
             val subs = if (query.isNotEmpty() || inTrash) emptyList() else store.children(folder)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (f in subs) Row(
-                    Modifier.height(36.dp).clip(RoundedCornerShape(18.dp)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(18.dp))
+                    Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(18.dp)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(18.dp))
                         .clickable(role = Role.Button) { setFolder(f.id) }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     LineIcon(Ico.FOLDER, pal.accent, size = 16.dp)
                     Text(f.name, fontSize = 14.sp, maxLines = 1)
                 }
-                if (query.isEmpty() && !inTrash) DashedButton(if (folder == null) "폴더" else "하위 폴더", Ico.FOLDER_PLUS, Modifier.height(36.dp)) { createIn(folder) }
+                if (query.isEmpty() && !inTrash) DashedButton(if (folder == null) "폴더" else "하위 폴더", Ico.FOLDER_PLUS, Modifier.heightIn(min = 36.dp)) { createIn(folder) }
             }
             val shown = if (inTrash) store.trashedNotes.filter { it.title.contains(query, ignoreCase = true) }.sortedByDescending { it.trashed }
             else store.live
@@ -780,7 +780,7 @@ private fun EmptyTrashButton(store: Store) {
 @Composable
 private fun FabItem(label: String, icon: String, onClick: () -> Unit) {
     Row(
-        Modifier.height(44.dp).shadow(4.dp, RoundedCornerShape(12.dp)).background(pal.surface, RoundedCornerShape(12.dp))
+        Modifier.heightIn(min = 44.dp).shadow(4.dp, RoundedCornerShape(12.dp)).background(pal.surface, RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp)).clickable(onClick = onClick, role = Role.Button).padding(horizontal = 14.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
@@ -816,7 +816,7 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
 private fun DashedButton(label: String, icon: String, modifier: Modifier, onClick: () -> Unit) {
     val c = pal.muted
     Row(
-        modifier.height(44.dp).clip(RoundedCornerShape(10.dp))
+        modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(10.dp))
             .drawBehind {
                 drawRoundRect(
                     c.copy(alpha = 0.5f), cornerRadius = CornerRadius(10.dp.toPx()),

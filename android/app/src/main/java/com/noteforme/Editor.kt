@@ -2491,7 +2491,7 @@ private fun DraggableToolPaletteOverlay(
 
 @Composable
 private fun PageProgressLabel(ed: EditorState) {
-    Text("${ed.current + 1} / ${ed.pages.size}쪽 · 자동 저장", fontSize = 12.sp, color = pal.muted)
+    Text("${ed.current + 1} / ${ed.pages.size}쪽 · 자동 저장", fontSize = 12.sp, color = pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
 }
 
 @Composable
@@ -2530,18 +2530,72 @@ private fun ZoomMenuBox(ed: EditorState) {
     }
 }
 
+// ---- 상단 바: 글자 크기(fontScale)·폭에 맞춰 단계적으로 줄인다 ----
+// 단계 0 = 전부 표시, 1 = 버튼 글자 숨김(아이콘만), 2 = 읽기/설정/페이지/필기 숨기기를 ⋯로,
+// 3 = 야간·북마크·이미지·손가락 필기도 ⋯로. 실행 취소·다시 실행·검색·제목은 항상 노출.
+private fun barBtnW(chars: Int, level: Int, fs: Float) = if (level == 0) 46f + chars * 14f * 0.95f * fs else 48f
+private fun zoomBoxW(fs: Float) = 16f + 44f * fs
+private const val TITLE_MIN_DP = 120f
+
+/** 한 줄(또는 세로 모드 두 줄 중 더 넓은 줄)에 필요한 폭 추정(dp). 실측이 아니라 글자 수 × fontScale 계산 */
+internal fun topBarNeed(level: Int, fs: Float, readOnly: Boolean, portrait: Boolean): Float {
+    val undoRedo = if (readOnly) 0f else 96f
+    val imgFinger = if (readOnly || level > 2) 0f else barBtnW(3, level, fs) + barBtnW(6, level, fs)
+    val hide = if (level <= 1) 48f else 0f
+    val bmNight = if (level <= 2) 96f else 0f
+    val pgSet = if (level <= 1) barBtnW(3, level, fs) + barBtnW(2, level, fs) else 0f
+    val read = if (level <= 1) barBtnW(2, level, fs) else 0f
+    val menu = if (level >= 2) 48f else 0f
+    return if (!portrait) {
+        8f + 48f + TITLE_MIN_DP + zoomBoxW(fs) + 48f + undoRedo + imgFinger + hide + bmNight + pgSet + read + menu
+    } else {
+        val row1 = 12f + 48f + TITLE_MIN_DP + read + zoomBoxW(fs) + menu
+        val row2 = 12f + undoRedo + imgFinger + hide + bmNight + 48f + pgSet
+        maxOf(row1, row2)
+    }
+}
+
+internal fun topBarLevel(widthDp: Float, fs: Float, readOnly: Boolean, portrait: Boolean): Int {
+    for (lv in 0..2) if (topBarNeed(lv, fs, readOnly, portrait) <= widthDp) return lv
+    return 3
+}
+
+@Composable
+private fun TopBarMore(ed: EditorState, level: Int, expanded: Boolean, onDismiss: () -> Unit, read: () -> Unit, pages: () -> Unit, settings: () -> Unit, image: () -> Unit) {
+    Menu(expanded, onDismiss) {
+        MenuItem(if (ed.readOnly) "편집 모드" else "읽기 모드", Ico.EDIT, onClick = read)
+        MenuItem("설정", Ico.SETTINGS, onClick = settings)
+        MenuItem("페이지", Ico.PAGES, onClick = pages)
+        MenuItem(if (ed.hideInks) "필기 보이기" else "필기 숨기기", if (ed.hideInks) Ico.EYE else Ico.EYE_OFF) { ed.hideInks = !ed.hideInks }
+        if (level >= 3) {
+            MenuItem(if (ed.nightMode) "야간 모드 끄기" else "야간 모드 켜기", Ico.MOON) { ed.nightMode = !ed.nightMode }
+            ed.pages.getOrNull(ed.current)?.let { cp -> MenuItem(if (cp.mark) "북마크 해제" else "북마크", Ico.BOOKMARK) { ed.toggleMark(cp) } }
+            if (!ed.readOnly) {
+                MenuItem("이미지", Ico.IMAGE, onClick = image)
+                MenuItem(if (ed.fingerDraw) "손가락 필기 끄기" else "손가락 필기 켜기", Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
+            }
+        }
+    }
+}
+
 @Composable
 private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: () -> Unit, rename: () -> Unit, pages: () -> Unit, settings: () -> Unit, export: () -> Unit, image: () -> Unit) {
     var more by remember { mutableStateOf(false) }
     val read = { ed.readOnly = !ed.readOnly; ed.clearSel() }
     val isPortrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    val fs = LocalDensity.current.fontScale
+
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+    val level = if (compact) 0 else topBarLevel(maxWidth.value, fs, ed.readOnly, isPortrait)
+    val labels = level == 0
+    val sz = if (isPortrait) 20.dp else 22.dp
 
     if (!compact && isPortrait) {
         // [태블릿 세로 모드 2줄 배치]
         Column(
             Modifier.fillMaxWidth().background(pal.bar)
         ) {
-            // 1행: 뒤로가기 + 제목/페이지 정보 + 읽기/편집 모드 + 줌 배율
+            // 1행: 뒤로가기 + 제목/페이지 정보 + 읽기/편집 모드 + 줌 배율 (+ 넘치면 ⋯)
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2549,20 +2603,24 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                 IconBtn(Ico.BACK, "뒤로", onBack, size = 22.dp, weight = 2f)
 
                 Column(
-                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClick = rename, role = Role.Button).padding(horizontal = 8.dp, vertical = 2.dp)
+                    Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = rename).padding(horizontal = 8.dp, vertical = 2.dp)
                 ) {
                     Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     PageProgressLabel(ed)
                 }
 
-                BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, onClick = read)
+                if (level <= 1) BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, showLabel = labels, onClick = read)
                 ZoomMenuBox(ed)
+                if (level >= 2) Box {
+                    IconBtn(Ico.MORE, "더보기", { more = true }, size = 22.dp, weight = 2.6f)
+                    TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
+                }
             }
 
             // 가로 구분선
             Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line.copy(alpha = 0.5f)))
 
-            // 2행: 도구바 액션들 (실행취소, 다시실행, 이미지, 손가락필기 / 눈, 북마크, 검색, 야간모드, 페이지, 설정)
+            // 2행: 도구바 액션들
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 3.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -2573,19 +2631,23 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
                     if (!ed.readOnly) {
                         IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.line, size = 20.dp)
                         IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.line, size = 20.dp)
-                        BarButton(Ico.IMAGE, "이미지", onClick = image)
-                        BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw)) { ed.fingerDraw = !ed.fingerDraw }
+                        if (level <= 2) {
+                            BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
+                            BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
+                        }
                     }
                 }
 
-                // 우측: 공통 문서 도구 (필기 가리기, 북마크, 검색, 야간 모드, 페이지, 설정)
+                // 우측: 공통 문서 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = 20.dp, state = onOff(ed.hideInks))
-                    PageBookmarkButton(ed, 20.dp)
+                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = 20.dp, state = onOff(ed.hideInks))
+                    if (level <= 2) PageBookmarkButton(ed, 20.dp)
                     IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = 20.dp, state = onOff(ed.searchOpen))
-                    IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 20.dp, state = onOff(ed.nightMode))
-                    BarButton(Ico.PAGES, "페이지", onClick = pages)
-                    BarButton(Ico.SETTINGS, "설정", onClick = settings)
+                    if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 20.dp, state = onOff(ed.nightMode))
+                    if (level <= 1) {
+                        BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
+                        BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
+                    }
                 }
             }
         }
@@ -2599,29 +2661,37 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
             IconBtn(Ico.BACK, "뒤로", onBack, size = 22.dp, weight = 2f)
 
             // 2. 노트 제목 및 페이지 정보
-            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(onClick = rename, role = Role.Button).padding(6.dp, 4.dp)) {
+            Column(Modifier.weight(1f).clip(RoundedCornerShape(8.dp)).clickable(role = Role.Button, onClick = rename).padding(6.dp, 4.dp)) {
                 Text(meta.title, fontWeight = FontWeight.SemiBold, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 PageProgressLabel(ed)
             }
 
             if (!compact) {
-                // 3. 편집 모드 전용 도구: 실행 취소 / 다시 실행 (이미지 버튼 왼편으로 배치!)
+                // 3. 편집 모드 전용 도구
                 if (!ed.readOnly) {
                     IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.line, size = 22.dp)
                     IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.line, size = 22.dp)
-                    BarButton(Ico.IMAGE, "이미지", onClick = image)
-                    BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw)) { ed.fingerDraw = !ed.fingerDraw }
+                    if (level <= 2) {
+                        BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
+                        BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
+                    }
                 }
 
-                // 4. 공통 문서 보기 도구: 필기 가리기 / 북마크 / 검색 / 야간모드 / 페이지 / 설정 / 편집(읽기) / 확대율
-                IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = 22.dp, state = onOff(ed.hideInks))
-                PageBookmarkButton(ed, 22.dp)
+                // 4. 공통 문서 보기 도구
+                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = 22.dp, state = onOff(ed.hideInks))
+                if (level <= 2) PageBookmarkButton(ed, 22.dp)
                 IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = 22.dp, state = onOff(ed.searchOpen))
-                IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 22.dp, state = onOff(ed.nightMode))
-                BarButton(Ico.PAGES, "페이지", onClick = pages)
-                BarButton(Ico.SETTINGS, "설정", onClick = settings)
-                BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, onClick = read)
+                if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 22.dp, state = onOff(ed.nightMode))
+                if (level <= 1) {
+                    BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
+                    BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
+                    BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, showLabel = labels, onClick = read)
+                }
                 ZoomMenuBox(ed)
+                if (level >= 2) Box {
+                    IconBtn(Ico.MORE, "더보기", { more = true }, size = 22.dp, weight = 2.6f)
+                    TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
+                }
             } else {
                 IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = 22.dp, state = onOff(ed.searchOpen))
                 IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = 22.dp, state = onOff(ed.nightMode))
@@ -2648,17 +2718,20 @@ private fun TopBar(ed: EditorState, meta: NoteMeta, compact: Boolean, onBack: ()
             }
         }
     }
+    }
 }
 
 @Composable
-private fun BarButton(icon: String, label: String, on: Boolean = false, state: String? = null, onClick: () -> Unit) {
+private fun BarButton(icon: String, label: String, on: Boolean = false, state: String? = null, showLabel: Boolean = true, onClick: () -> Unit) {
     Row(
-        Modifier.height(Dim.touch).clip(RoundedCornerShape(10.dp)).background(if (on) pal.accentSoft else Color.Transparent)
-            .clickable(onClick = onClick, role = Role.Button).semantics { if (state != null) stateDescription = state }.padding(horizontal = 10.dp),
-        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
+        Modifier.heightIn(min = Dim.touch).widthIn(min = if (showLabel) 0.dp else Dim.touch).clip(RoundedCornerShape(10.dp)).background(if (on) pal.accentSoft else Color.Transparent)
+            .clickable(onClick = onClick, role = Role.Button)
+            .semantics { if (!showLabel) contentDescription = label; if (state != null) stateDescription = state }
+            .padding(horizontal = if (showLabel) 10.dp else 14.dp),
+        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
     ) {
         LineIcon(icon, if (on) pal.accent else pal.text, size = 20.dp)
-        Text(label, fontSize = 14.sp, color = if (on) pal.accent else pal.text)
+        if (showLabel) Text(label, fontSize = 14.sp, color = if (on) pal.accent else pal.text, maxLines = 1)
     }
 }
 
@@ -2685,7 +2758,7 @@ private fun InNoteSearchBar(ed: EditorState) {
             Box(
                 Modifier
                     .weight(1f)
-                    .height(38.dp)
+                    .heightIn(min = 38.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(pal.bg)
                     .padding(horizontal = 12.dp),
@@ -3626,7 +3699,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
                     rowFonts.forEach { opt ->
                         val isSelected = curFont == opt.key
                         Box(
-                            Modifier.weight(1f).height(34.dp).clip(RoundedCornerShape(8.dp))
+                            Modifier.weight(1f).heightIn(min = 34.dp).clip(RoundedCornerShape(8.dp))
                                 .background(if (isSelected) pal.accent else pal.bg)
                                 .border(1.dp, if (isSelected) pal.accent else pal.line, RoundedCornerShape(8.dp))
                                 .clickable(role = Role.Button) { applySettings(opt.key, curSize, curBold, curItalic) },
@@ -3652,7 +3725,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
         // 2. 굵게, 기울이기 토글
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Box(
-                Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp))
                     .background(if (curBold) pal.accentSoft else pal.bg)
                     .border(1.dp, if (curBold) pal.accent else pal.line, RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button) { applySettings(curFont, curSize, !curBold, curItalic) },
@@ -3664,7 +3737,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
                 }
             }
             Box(
-                Modifier.weight(1f).height(36.dp).clip(RoundedCornerShape(8.dp))
+                Modifier.weight(1f).heightIn(min = 36.dp).clip(RoundedCornerShape(8.dp))
                     .background(if (curItalic) pal.accentSoft else pal.bg)
                     .border(1.dp, if (curItalic) pal.accent else pal.line, RoundedCornerShape(8.dp))
                     .clickable(role = Role.Button) { applySettings(curFont, curSize, curBold, !curItalic) },
@@ -3692,7 +3765,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
 
         // 4. 미리보기
         Box(
-            Modifier.fillMaxWidth().height(44.dp).clip(RoundedCornerShape(8.dp))
+            Modifier.fillMaxWidth().heightIn(min = 44.dp).clip(RoundedCornerShape(8.dp))
                 .background(pal.bg).padding(horizontal = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
@@ -3928,7 +4001,7 @@ private fun SettingsPanel(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(pal.accentSoft)
                     .border(1.dp, pal.accent.copy(alpha = 0.4f), RoundedCornerShape(10.dp))
@@ -3943,7 +4016,7 @@ private fun SettingsPanel(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(pal.surface)
                     .border(1.dp, pal.line, RoundedCornerShape(10.dp))
@@ -3963,7 +4036,7 @@ private fun SettingsPanel(
             Row(
                 Modifier
                     .fillMaxWidth()
-                    .height(44.dp)
+                    .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .border(1.dp, pal.line, RoundedCornerShape(10.dp))
                     .background(pal.surface)

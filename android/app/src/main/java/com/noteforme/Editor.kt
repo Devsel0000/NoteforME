@@ -200,7 +200,7 @@ import kotlinx.coroutines.withContext
 private val PaperInk = Color(0xFF1C1C1E) // 글상자 글씨. 야간 모드에서는 TextBoxView가 nightColor로 바꿔 보여 줌
 private val Swatches = listOf(0xFF1C1C1E, 0xFF1A3A8A, 0xFF3048C4, 0xFFD63B2F, 0xFF2E8B6E, 0xFFC86214, 0xFFFFD600, 0xFF8E5BD0, 0xFFFFFFFF, 0xFF7A7A80)
     .map { it.toInt() }
-val BACKGROUNDS = listOf("plain" to "무지", "lined" to "줄", "grid" to "모눈", "dots" to "점")
+val BACKGROUNDS: List<Pair<String, String>> get() = listOf("plain" to S.get(R.string.ed_plain), "lined" to S.get(R.string.ed_lined), "grid" to S.get(R.string.ed_grid), "dots" to S.get(R.string.ed_dots))
 
 enum class PageAlign { CENTER, LEFT, RIGHT }
 enum class DockMode { FLOAT, TOP, BOTTOM, LEFT, RIGHT, TOP_LEFT, TOP_RIGHT, BOTTOM_LEFT, BOTTOM_RIGHT }
@@ -343,7 +343,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         if (pageNum != null && pageNum in 1..pages.size) {
             val targetIdx = pageNum - 1
             val p = pages[targetIdx]
-            results += SearchResult(targetIdx, "${pageNum}쪽", RectF(0f, 0f, p.w, 48f))
+            results += SearchResult(targetIdx, S.get(R.string.ed_p_2, pageNum), RectF(0f, 0f, p.w, 48f))
         }
         searchResults = results
         searchIndex = 0
@@ -1785,7 +1785,7 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
     }
     LaunchedEffect(Unit) {
         snapshotFlow { store.saveStatus }.collectLatest { st ->
-            if (st == SaveStatus.Failed) snack.show("저장하지 못했습니다. 저장 공간을 확인해 주세요", error = true, actionLabel = "다시 시도") { store.retrySave() }
+            if (st == SaveStatus.Failed) snack.show(S.get(R.string.ed_couldn_t_save_please), error = true, actionLabel = S.get(R.string.ed_try_again)) { store.retrySave() }
         }
     }
     DisposableEffect(Unit) {
@@ -1870,11 +1870,11 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
             exporting = 0
             try {
                 ctx.contentResolver.openOutputStream(uri)!!.use { exportPdf(store, meta, ed.pages.toList(), it) { n -> scope.launch(Dispatchers.Main) { exporting = n } } }
-                snack.show("PDF로 내보냈습니다")
+                snack.show(S.get(R.string.ed_exported_as_pdf))
             } catch (e: OutOfMemoryError) { // 큰 페이지의 비트맵(원본 PDF, 연필): 앱이 꺼지지 않고 오류 알림
-                snack.show("내보내기 실패: 메모리가 부족합니다", error = true)
+                snack.show(S.get(R.string.ed_export_failed_not_enough), error = true)
             } catch (e: Exception) {
-                snack.show("내보내기 실패: ${e.message}", error = true)
+                snack.show(S.get(R.string.ed_export_failed, e.message), error = true)
             }
             exporting = null
         }
@@ -1887,9 +1887,9 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
                 val (file, w, h) = store.importImage(ctx.contentResolver, uri)
                 ed.addImage(file, w, h)
             } catch (e: OutOfMemoryError) {
-                snack.show("이미지를 열 수 없습니다: 메모리가 부족합니다", error = true)
+                snack.show(S.get(R.string.ed_can_t_open_the), error = true)
             } catch (e: Exception) {
-                snack.show("이미지를 열 수 없습니다: ${e.message}", error = true)
+                snack.show(S.get(R.string.ed_can_t_open_the_2, e.message), error = true)
             }
         }
     }
@@ -1989,14 +1989,14 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
             ) { settingsOpen = false }
         }
     }
-    if (renaming) NameDialog("노트 이름", meta.title, { renaming = false }) { meta = meta.copy(title = it); store.update(meta) }
+    if (renaming) NameDialog(S.get(R.string.lib_note_name), meta.title, { renaming = false }) { meta = meta.copy(title = it); store.update(meta) }
     if (showSaveTemplate) {
         val targetP = targetTemplatePage ?: ed.pages.getOrNull(ed.current) ?: ed.pages[0]
-        NameDialog("페이지 템플릿으로 저장", "${meta.title} 양식", dismiss = { showSaveTemplate = false; targetTemplatePage = null }) { name ->
+        NameDialog(S.get(R.string.ed_save_as_page_template), S.get(R.string.ed_layout, meta.title), dismiss = { showSaveTemplate = false; targetTemplatePage = null }) { name ->
             scope.launch(Dispatchers.IO) {
                 store.savePageAsTemplate(name, targetP)
                 withContext(Dispatchers.Main) {
-                    snack.show("'$name' 템플릿이 저장되었습니다")
+                    snack.show(S.get(R.string.ed_template_saved, name))
                 }
             }
         }
@@ -2011,7 +2011,7 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
                         val at = if (templateInsertIndex in 0..ed.pages.size) templateInsertIndex else ed.pages.size
                         ed.insertPage(at, newPage)
                         ed.animateGoTo(at)
-                        snack.show("'${tpl.name}' 페이지가 추가되었습니다")
+                        snack.show(S.get(R.string.ed_page_added, tpl.name))
                     }
                 }
             },
@@ -2019,7 +2019,7 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
         )
     }
     exporting?.let { n ->
-        AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text("PDF 만드는 중") }, text = { Text("$n / ${ed.pages.size}쪽") })
+        AlertDialog(onDismissRequest = {}, confirmButton = {}, title = { Text(S.get(R.string.ed_creating_pdf)) }, text = { Text(S.get(R.string.ed_text, n, ed.pages.size)) })
     }
 }
 
@@ -2073,36 +2073,36 @@ private fun SelectionActionBar(ed: EditorState, onCrop: (PageImage) -> Unit) {
             TextButton(onClick = { onCrop(selSingleImg) }) {
                 LineIcon(Ico.CROP, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(4.dp))
-                Text("자르기", color = pal.accent, fontSize = Type.body)
+                Text(S.get(R.string.ed_crop), color = pal.accent, fontSize = Type.body)
             }
             TextButton(onClick = { ed.rotateSelectedImage90() }) {
                 LineIcon(Ico.ROTATE, pal.text, size = Dim.iconMedium)
                 Spacer(Modifier.width(4.dp))
-                Text("회전", color = pal.text, fontSize = Type.body)
+                Text(S.get(R.string.ed_rotate), color = pal.text, fontSize = Type.body)
             }
             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(20.dp).background(pal.line))
         }
         TextButton(onClick = {
             ed.copySel()
-            snack.show("복사되었습니다")
+            snack.show(S.get(R.string.ed_copied))
         }) {
             LineIcon(Ico.COPY, pal.text, size = Dim.iconMedium)
             Spacer(Modifier.width(4.dp))
-            Text("복사", color = pal.text, fontSize = Type.body)
+            Text(S.get(R.string.ed_copy), color = pal.text, fontSize = Type.body)
         }
         if (ed.canPaste) {
             TextButton(onClick = { ed.pasteSel() }) {
                 LineIcon(Ico.PASTE, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(4.dp))
-                Text("붙여넣기", color = pal.accent, fontSize = Type.body)
+                Text(S.get(R.string.ed_paste), color = pal.accent, fontSize = Type.body)
             }
         }
         TextButton(onClick = ed::deleteSel) {
             LineIcon(Ico.TRASH, pal.danger, size = Dim.iconMedium)
             Spacer(Modifier.width(4.dp))
-            Text("삭제", color = pal.danger, fontSize = Type.body)
+            Text(S.get(R.string.lib_delete), color = pal.danger, fontSize = Type.body)
         }
-        IconBtn(Ico.CLOSE, "선택 해제", ed::clearSel, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconSmall)
+        IconBtn(Ico.CLOSE, S.get(R.string.ed_clear_selection), ed::clearSel, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconSmall)
     }
 }
 
@@ -2120,7 +2120,7 @@ private fun LassoPasteChip(ed: EditorState, modifier: Modifier) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             LineIcon(Ico.PASTE, pal.accent, size = Dim.iconMedium)
-            Text("붙여넣기", color = pal.accent, fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+            Text(S.get(R.string.ed_paste), color = pal.accent, fontSize = Type.body, fontWeight = FontWeight.SemiBold)
         }
     }
 }
@@ -2180,9 +2180,9 @@ private fun OverDragFooter(ed: EditorState, modifier: Modifier) {
             }
             Text(
                 when {
-                    ready -> "손을 떼면 새 페이지 생성"
-                    holding -> "1초간 유지하여 페이지 추가..."
-                    else -> "위로 당겨서 새 페이지 추가"
+                    ready -> S.get(R.string.ed_release_to_create_a)
+                    holding -> S.get(R.string.ed_hold_for_1_second)
+                    else -> S.get(R.string.ed_pull_up_to_add)
                 },
                 color = if (ready) pal.accent else pal.text,
                 fontSize = Type.body,
@@ -2536,25 +2536,26 @@ private fun DraggableToolPaletteOverlay(
 private fun PageProgressLabel(ed: EditorState, store: Store) {
     val st = store.saveStatus
     val failed = st == SaveStatus.Failed
+    val savedTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(store.lastSavedAt))
     val status = when {
-        failed -> "저장 실패(탭하여 재시도)"
-        st == SaveStatus.Saving -> "저장 중…"
-        store.lastSavedAt > 0 -> "저장됨 " + java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(store.lastSavedAt))
-        else -> "저장됨"
+        failed -> S.get(R.string.ed_save_failed_tap_to)
+        st == SaveStatus.Saving -> S.get(R.string.ed_saving)
+        store.lastSavedAt > 0 -> S.get(R.string.ed_saved_3, savedTime)
+        else -> S.get(R.string.ed_saved_2)
     }
     Row(
         Modifier.then(if (failed) Modifier.clickable(role = Role.Button) { store.retrySave() } else Modifier),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (failed) LineIcon(Ico.WARN, pal.danger, size = 14.dp, weight = 2.2f)
-        Text("${ed.current + 1} / ${ed.pages.size}쪽 · $status", fontSize = Type.caption, color = if (failed) pal.danger else pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(S.get(R.string.ed_text_2, ed.current + 1, ed.pages.size, status), fontSize = Type.caption, color = if (failed) pal.danger else pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun PageBookmarkButton(ed: EditorState, iconSize: androidx.compose.ui.unit.Dp) {
     ed.pages.getOrNull(ed.current)?.let { cp ->
-        IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(cp) }, tint = if (cp.mark) pal.accent else pal.muted, size = iconSize, weight = if (cp.mark) 2.8f else 1.8f, state = onOff(cp.mark), on = cp.mark)
+        IconBtn(Ico.BOOKMARK, S.get(R.string.ed_bookmark), { ed.toggleMark(cp) }, tint = if (cp.mark) pal.accent else pal.muted, size = iconSize, weight = if (cp.mark) 2.8f else 1.8f, state = onOff(cp.mark), on = cp.mark)
     }
 }
 
@@ -2570,11 +2571,11 @@ private fun ZoomMenuBox(ed: EditorState) {
             Text("${(ed.zoom / ed.fitZoom * 100).roundToInt()}%", fontSize = Type.body, color = pal.text, fontWeight = FontWeight.SemiBold)
         }
         Menu(zoomMenu, { zoomMenu = false }) {
-            MenuItem("페이지 너비 맞춤", Ico.PAGES) {
+            MenuItem(S.get(R.string.ed_fit_page_width), Ico.PAGES) {
                 val target = ed.viewW * 0.98f / ed.contentW
                 ed.zoomBy(target / ed.zoom, ed.viewW / 2f, ed.viewH / 2f)
             }
-            MenuItem("전체 맞춤 (100%)", Ico.CHECK) {
+            MenuItem(S.get(R.string.ed_fit_whole_page_100), Ico.CHECK) {
                 ed.zoomBy(ed.fitZoom / ed.zoom, ed.viewW / 2f, ed.viewH / 2f)
             }
             MenuItem("50%") { ed.zoomBy((ed.fitZoom * 0.5f) / ed.zoom, ed.viewW / 2f, ed.viewH / 2f) }
@@ -2620,16 +2621,16 @@ internal fun topBarLevel(widthDp: Float, fs: Float, readOnly: Boolean, portrait:
 @Composable
 private fun TopBarMore(ed: EditorState, level: Int, expanded: Boolean, onDismiss: () -> Unit, read: () -> Unit, pages: () -> Unit, settings: () -> Unit, image: () -> Unit) {
     Menu(expanded, onDismiss) {
-        MenuItem(if (ed.readOnly) "편집 모드" else "읽기 모드", Ico.EDIT, onClick = read)
-        MenuItem("설정", Ico.SETTINGS, onClick = settings)
-        MenuItem("페이지", Ico.PAGES, onClick = pages)
-        MenuItem(if (ed.hideInks) "필기 보이기" else "필기 숨기기", if (ed.hideInks) Ico.EYE else Ico.EYE_OFF) { ed.hideInks = !ed.hideInks }
+        MenuItem(if (ed.readOnly) S.get(R.string.ed_edit_mode) else S.get(R.string.ed_read_mode), Ico.EDIT, onClick = read)
+        MenuItem(S.get(R.string.ed_settings), Ico.SETTINGS, onClick = settings)
+        MenuItem(S.get(R.string.ed_pages), Ico.PAGES, onClick = pages)
+        MenuItem(if (ed.hideInks) S.get(R.string.ed_show_ink) else S.get(R.string.ed_hide_ink), if (ed.hideInks) Ico.EYE else Ico.EYE_OFF) { ed.hideInks = !ed.hideInks }
         if (level >= 3) {
-            MenuItem(if (ed.nightMode) "야간 모드 끄기" else "야간 모드 켜기", Ico.MOON) { ed.nightMode = !ed.nightMode }
-            ed.pages.getOrNull(ed.current)?.let { cp -> MenuItem(if (cp.mark) "북마크 해제" else "북마크", Ico.BOOKMARK) { ed.toggleMark(cp) } }
+            MenuItem(if (ed.nightMode) S.get(R.string.ed_turn_night_mode_off) else S.get(R.string.ed_turn_night_mode_on), Ico.MOON) { ed.nightMode = !ed.nightMode }
+            ed.pages.getOrNull(ed.current)?.let { cp -> MenuItem(if (cp.mark) S.get(R.string.ed_remove_bookmark) else S.get(R.string.ed_bookmark), Ico.BOOKMARK) { ed.toggleMark(cp) } }
             if (!ed.readOnly) {
-                MenuItem("이미지", Ico.IMAGE, onClick = image)
-                MenuItem(if (ed.fingerDraw) "손가락 필기 끄기" else "손가락 필기 켜기", Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
+                MenuItem(S.get(R.string.ed_image), Ico.IMAGE, onClick = image)
+                MenuItem(if (ed.fingerDraw) S.get(R.string.ed_turn_finger_drawing_off) else S.get(R.string.ed_turn_finger_drawing_on), Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
             }
         }
     }
@@ -2657,7 +2658,7 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                 Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconBtn(Ico.BACK, "뒤로", onBack, size = Dim.iconLarge, weight = 2f)
+                IconBtn(Ico.BACK, S.get(R.string.lib_back), onBack, size = Dim.iconLarge, weight = 2f)
 
                 Column(
                     Modifier.weight(1f).clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button, onClick = rename).padding(horizontal = 8.dp, vertical = 2.dp)
@@ -2666,10 +2667,10 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                     PageProgressLabel(ed, store)
                 }
 
-                if (level <= 1) BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, showLabel = labels, onClick = read)
+                if (level <= 1) BarButton(Ico.EDIT, if (ed.readOnly) S.get(R.string.ed_edit) else S.get(R.string.ed_read), on = ed.readOnly, showLabel = labels, onClick = read)
                 ZoomMenuBox(ed)
                 if (level >= 2) Box {
-                    IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
+                    IconBtn(Ico.MORE, S.get(R.string.ed_more), { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
                 }
             }
@@ -2686,24 +2687,24 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                 // 좌측: 편집 모드 전용 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                     if (!ed.readOnly) {
-                        IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.icon)
-                        IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.icon)
+                        IconBtn(Ico.UNDO, S.get(R.string.ed_undo), ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.icon)
+                        IconBtn(Ico.REDO, S.get(R.string.ed_redo), ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.icon)
                         if (level <= 2) {
-                            BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
-                            BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
+                            BarButton(Ico.IMAGE, S.get(R.string.ed_image), showLabel = labels, onClick = image)
+                            BarButton(Ico.HAND, S.get(R.string.ed_finger_drawing), on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
                         }
                     }
                 }
 
                 // 우측: 공통 문서 도구
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.hideInks), on = ed.hideInks)
+                    if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, S.get(R.string.ed_hide_ink), { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.hideInks), on = ed.hideInks)
                     if (level <= 2) PageBookmarkButton(ed, 20.dp)
-                    IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.searchOpen), on = ed.searchOpen)
-                    if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.nightMode), on = ed.nightMode)
+                    IconBtn(Ico.SEARCH, S.get(R.string.ed_search_in_document), { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                    if (level <= 2) IconBtn(Ico.MOON, S.get(R.string.ed_night_mode), { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.icon, state = onOff(ed.nightMode), on = ed.nightMode)
                     if (level <= 1) {
-                        BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
-                        BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
+                        BarButton(Ico.PAGES, S.get(R.string.ed_pages), showLabel = labels, onClick = pages)
+                        BarButton(Ico.SETTINGS, S.get(R.string.ed_settings), showLabel = labels, onClick = settings)
                     }
                 }
             }
@@ -2715,7 +2716,7 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
             verticalAlignment = Alignment.CenterVertically,
         ) {
             // 1. 뒤로가기
-            IconBtn(Ico.BACK, "뒤로", onBack, size = Dim.iconLarge, weight = 2f)
+            IconBtn(Ico.BACK, S.get(R.string.lib_back), onBack, size = Dim.iconLarge, weight = 2f)
 
             // 2. 노트 제목 및 페이지 정보
             Column(Modifier.weight(1f).clip(RoundedCornerShape(Radius.small)).clickable(role = Role.Button, onClick = rename).padding(6.dp, 4.dp)) {
@@ -2726,49 +2727,49 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
             if (!compact) {
                 // 3. 편집 모드 전용 도구
                 if (!ed.readOnly) {
-                    IconBtn(Ico.UNDO, "실행 취소", ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.iconLarge)
-                    IconBtn(Ico.REDO, "다시 실행", ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.iconLarge)
+                    IconBtn(Ico.UNDO, S.get(R.string.ed_undo), ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.iconLarge)
+                    IconBtn(Ico.REDO, S.get(R.string.ed_redo), ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.iconLarge)
                     if (level <= 2) {
-                        BarButton(Ico.IMAGE, "이미지", showLabel = labels, onClick = image)
-                        BarButton(Ico.HAND, "손가락 필기", on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
+                        BarButton(Ico.IMAGE, S.get(R.string.ed_image), showLabel = labels, onClick = image)
+                        BarButton(Ico.HAND, S.get(R.string.ed_finger_drawing), on = ed.fingerDraw, state = onOff(ed.fingerDraw), showLabel = labels) { ed.fingerDraw = !ed.fingerDraw }
                     }
                 }
 
                 // 4. 공통 문서 보기 도구
-                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, "필기 숨기기", { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.hideInks), on = ed.hideInks)
+                if (level <= 1) IconBtn(if (ed.hideInks) Ico.EYE_OFF else Ico.EYE, S.get(R.string.ed_hide_ink), { ed.hideInks = !ed.hideInks }, tint = if (ed.hideInks) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.hideInks), on = ed.hideInks)
                 if (level <= 2) PageBookmarkButton(ed, 22.dp)
-                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
-                if (level <= 2) IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
+                IconBtn(Ico.SEARCH, S.get(R.string.ed_search_in_document), { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                if (level <= 2) IconBtn(Ico.MOON, S.get(R.string.ed_night_mode), { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
                 if (level <= 1) {
-                    BarButton(Ico.PAGES, "페이지", showLabel = labels, onClick = pages)
-                    BarButton(Ico.SETTINGS, "설정", showLabel = labels, onClick = settings)
-                    BarButton(Ico.EDIT, if (ed.readOnly) "편집" else "읽기", on = ed.readOnly, showLabel = labels, onClick = read)
+                    BarButton(Ico.PAGES, S.get(R.string.ed_pages), showLabel = labels, onClick = pages)
+                    BarButton(Ico.SETTINGS, S.get(R.string.ed_settings), showLabel = labels, onClick = settings)
+                    BarButton(Ico.EDIT, if (ed.readOnly) S.get(R.string.ed_edit) else S.get(R.string.ed_read), on = ed.readOnly, showLabel = labels, onClick = read)
                 }
                 ZoomMenuBox(ed)
                 if (level >= 2) Box {
-                    IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
+                    IconBtn(Ico.MORE, S.get(R.string.ed_more), { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
                 }
             } else {
-                IconBtn(Ico.SEARCH, "문서 내 검색", { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
-                IconBtn(Ico.MOON, "야간 모드", { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
+                IconBtn(Ico.SEARCH, S.get(R.string.ed_search_in_document), { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                IconBtn(Ico.MOON, S.get(R.string.ed_night_mode), { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
                 Box {
-                    IconBtn(Ico.MORE, "더보기", { more = true }, size = Dim.iconLarge, weight = 2.6f)
+                    IconBtn(Ico.MORE, S.get(R.string.ed_more), { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     Menu(more, { more = false }) {
-                        MenuItem(if (ed.hideInks) "필기 보이기" else "필기 숨기기", if (ed.hideInks) Ico.EYE else Ico.EYE_OFF) { ed.hideInks = !ed.hideInks }
-                        MenuItem(if (ed.nightMode) "야간 모드 끄기" else "야간 모드 켜기", Ico.MOON) { ed.nightMode = !ed.nightMode }
-                        MenuItem(if (ed.searchOpen) "검색 닫기" else "문서 내 검색", Ico.SEARCH) {
+                        MenuItem(if (ed.hideInks) S.get(R.string.ed_show_ink) else S.get(R.string.ed_hide_ink), if (ed.hideInks) Ico.EYE else Ico.EYE_OFF) { ed.hideInks = !ed.hideInks }
+                        MenuItem(if (ed.nightMode) S.get(R.string.ed_turn_night_mode_off) else S.get(R.string.ed_turn_night_mode_on), Ico.MOON) { ed.nightMode = !ed.nightMode }
+                        MenuItem(if (ed.searchOpen) S.get(R.string.ed_close_search) else S.get(R.string.ed_search_in_document), Ico.SEARCH) {
                             ed.searchOpen = !ed.searchOpen
                             if (!ed.searchOpen) ed.performSearch("")
                         }
-                        MenuItem("설정", Ico.SETTINGS, onClick = settings)
-                        MenuItem("페이지", Ico.PAGES, onClick = pages)
-                        if (!ed.readOnly) MenuItem("이미지", Ico.IMAGE, onClick = image)
-                        MenuItem(if (ed.readOnly) "편집 모드" else "읽기 모드", Ico.EDIT, onClick = read)
+                        MenuItem(S.get(R.string.ed_settings), Ico.SETTINGS, onClick = settings)
+                        MenuItem(S.get(R.string.ed_pages), Ico.PAGES, onClick = pages)
+                        if (!ed.readOnly) MenuItem(S.get(R.string.ed_image), Ico.IMAGE, onClick = image)
+                        MenuItem(if (ed.readOnly) S.get(R.string.ed_edit_mode) else S.get(R.string.ed_read_mode), Ico.EDIT, onClick = read)
                         if (!ed.readOnly) {
-                            MenuItem(if (ed.fingerDraw) "손가락 필기 끄기" else "손가락 필기 켜기", Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
-                            MenuItem("실행 취소", Ico.UNDO, onClick = ed::undo)
-                            MenuItem("다시 실행", Ico.REDO, onClick = ed::redo)
+                            MenuItem(if (ed.fingerDraw) S.get(R.string.ed_turn_finger_drawing_off) else S.get(R.string.ed_turn_finger_drawing_on), Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
+                            MenuItem(S.get(R.string.ed_undo), Ico.UNDO, onClick = ed::undo)
+                            MenuItem(S.get(R.string.ed_redo), Ico.REDO, onClick = ed::redo)
                         }
                     }
                 }
@@ -2825,7 +2826,7 @@ private fun InNoteSearchBar(ed: EditorState) {
                 contentAlignment = Alignment.CenterStart
             ) {
                 if (ed.searchQuery.isEmpty()) {
-                    Text("문서 내 글상자 텍스트 검색...", color = pal.muted, fontSize = Type.body)
+                    Text(S.get(R.string.ed_search_text_boxes_in), color = pal.muted, fontSize = Type.body)
                 }
                 BasicTextField(
                     value = ed.searchQuery,
@@ -2839,7 +2840,7 @@ private fun InNoteSearchBar(ed: EditorState) {
 
             if (ed.searchQuery.isNotEmpty()) {
                 val resultText = if (ed.searchResults.isEmpty()) {
-                    "결과 없음"
+                    S.get(R.string.ed_no_results)
                 } else {
                     "${ed.searchIndex + 1} / ${ed.searchResults.size}"
                 }
@@ -2850,11 +2851,11 @@ private fun InNoteSearchBar(ed: EditorState) {
                     fontWeight = FontWeight.Medium
                 )
 
-                IconBtn(Ico.UP, "이전 검색 결과", { ed.prevSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = Dim.iconMedium)
-                IconBtn(Ico.DOWN, "다음 검색 결과", { ed.nextSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = Dim.iconMedium)
+                IconBtn(Ico.UP, S.get(R.string.ed_previous_result), { ed.prevSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = Dim.iconMedium)
+                IconBtn(Ico.DOWN, S.get(R.string.ed_next_result), { ed.nextSearchResult() }, modifier = Modifier.size(32.dp), enabled = ed.searchResults.isNotEmpty(), tint = if (ed.searchResults.isNotEmpty()) pal.text else pal.disabled, size = Dim.iconMedium)
             }
 
-            IconBtn(Ico.CLOSE, "검색 닫기", { ed.searchOpen = false; ed.performSearch("") }, modifier = Modifier.size(32.dp), size = Dim.iconMedium)
+            IconBtn(Ico.CLOSE, S.get(R.string.ed_close_search), { ed.searchOpen = false; ed.performSearch("") }, modifier = Modifier.size(32.dp), size = Dim.iconMedium)
         }
     }
 }
@@ -3096,7 +3097,7 @@ private fun ToolPalette(
                                     val p = collapseProgress().coerceIn(0f, 1f)
                                     alpha = (1f - p / 0.48f).coerceIn(0f, 1f)
                                 }
-                                .semantics { contentDescription = "도구 막대 옮기기" }
+                                .semantics { contentDescription = S.get(R.string.ed_move_toolbar) }
                                 .then(gripDragModifier)
                         ) {
                             for (col in 0..2) for (row in 0..1) {
@@ -3123,27 +3124,27 @@ private fun ToolPalette(
                                 }
                             }
                             Box(Modifier.padding(vertical = 4.dp).width(24.dp).height(1.dp).background(pal.line))
-                            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, "지우개") { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
-                            ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, "올가미 선택") { ed.tool = Tool.Lasso }
-                            ToolGlyph("text", Color.Unspecified, ed.tool == Tool.Text, "글상자") {
+                            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, S.get(R.string.ed_eraser)) { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
+                            ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, S.get(R.string.ed_lasso_select)) { ed.tool = Tool.Lasso }
+                            ToolGlyph("text", Color.Unspecified, ed.tool == Tool.Text, S.get(R.string.ed_text_box)) {
                                 if (ed.tool == Tool.Text) toggleSettings() else ed.tool = Tool.Text
                             }
                             Box(Modifier.padding(vertical = 4.dp).width(24.dp).height(1.dp).background(pal.line))
-                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(36.dp), tint = if (ed.showRuler) pal.accent else pal.text, state = onOff(ed.showRuler), on = ed.showRuler)
+                            IconBtn(Ico.RULER, S.get(R.string.ed_ruler), { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(36.dp), tint = if (ed.showRuler) pal.accent else pal.text, state = onOff(ed.showRuler), on = ed.showRuler)
                             Box(
                                 Modifier.padding(top = 2.dp).size(32.dp).clip(RoundedCornerShape(Radius.small)).border(1.dp, pal.line, RoundedCornerShape(Radius.small))
                                     .clickable(role = Role.Button) {
                                         val base = (ed.tool as? Tool.P)?.let { ed.pens.getOrNull(it.i) } ?: ed.pens[0]
-                                        ed.pens += base.copy(name = "커스텀 ${ed.pens.size + 1}")
+                                        ed.pens += base.copy(name = S.get(R.string.ed_custom, ed.pens.size + 1))
                                         ed.tool = Tool.P(ed.pens.lastIndex)
                                         toggleSettings()
                                     }
-                                    .semantics { contentDescription = "커스텀 펜 추가" },
+                                    .semantics { contentDescription = S.get(R.string.ed_add_custom_pen) },
                                 contentAlignment = Alignment.Center,
                             ) { LineIcon(Ico.PLUS, pal.muted, size = Dim.iconSmall) }
                             Box(Modifier.padding(vertical = 4.dp).width(24.dp).height(1.dp).background(pal.line))
                             Box {
-                                IconBtn(Ico.DOCK, "도구 막대 위치", { showDockMenu = true }, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconMedium)
+                                IconBtn(Ico.DOCK, S.get(R.string.ed_toolbar_position), { showDockMenu = true }, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconMedium)
                                 DockMenu(expanded = showDockMenu, onDismiss = { showDockMenu = false }, current = dockMode, onSelect = onDockChange)
                             }
                         }
@@ -3159,7 +3160,7 @@ private fun ToolPalette(
                                     val p = collapseProgress().coerceIn(0f, 1f)
                                     alpha = (1f - p / 0.48f).coerceIn(0f, 1f)
                                 }
-                                .semantics { contentDescription = "도구 막대 옮기기" }
+                                .semantics { contentDescription = S.get(R.string.ed_move_toolbar) }
                                 .then(gripDragModifier)
                         ) {
                             for (r in 0..2) for (col in 0..1) {
@@ -3186,22 +3187,22 @@ private fun ToolPalette(
                                 }
                             }
                             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
-                            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, "지우개") { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
-                            ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, "올가미 선택") { ed.tool = Tool.Lasso }
-                            ToolGlyph("text", Color.Unspecified, ed.tool == Tool.Text, "글상자") {
+                            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, S.get(R.string.ed_eraser)) { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
+                            ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, S.get(R.string.ed_lasso_select)) { ed.tool = Tool.Lasso }
+                            ToolGlyph("text", Color.Unspecified, ed.tool == Tool.Text, S.get(R.string.ed_text_box)) {
                                 if (ed.tool == Tool.Text) toggleSettings() else ed.tool = Tool.Text
                             }
                             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
-                            IconBtn(Ico.RULER, "자", { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(40.dp), tint = if (ed.showRuler) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.showRuler), on = ed.showRuler)
+                            IconBtn(Ico.RULER, S.get(R.string.ed_ruler), { ed.showRuler = !ed.showRuler }, modifier = Modifier.size(40.dp), tint = if (ed.showRuler) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.showRuler), on = ed.showRuler)
                             Box(
                                 Modifier.padding(start = 6.dp).size(36.dp).clip(RoundedCornerShape(Radius.medium)).border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
                                     .clickable(role = Role.Button) {
                                         val base = (ed.tool as? Tool.P)?.let { ed.pens.getOrNull(it.i) } ?: ed.pens[0]
-                                        ed.pens += base.copy(name = "커스텀 ${ed.pens.size + 1}")
+                                        ed.pens += base.copy(name = S.get(R.string.ed_custom, ed.pens.size + 1))
                                         ed.tool = Tool.P(ed.pens.lastIndex)
                                         toggleSettings()
                                     }
-                                    .semantics { contentDescription = "커스텀 펜 추가" },
+                                    .semantics { contentDescription = S.get(R.string.ed_add_custom_pen) },
                                 contentAlignment = Alignment.Center,
                             ) { LineIcon(Ico.PLUS, pal.muted, size = Dim.iconMedium) }
 
@@ -3212,7 +3213,7 @@ private fun ToolPalette(
 
                             Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(pal.line))
                             Box {
-                                IconBtn(Ico.DOCK, "도구 막대 위치", { showDockMenu = true }, modifier = Modifier.size(36.dp), tint = pal.muted)
+                                IconBtn(Ico.DOCK, S.get(R.string.ed_toolbar_position), { showDockMenu = true }, modifier = Modifier.size(36.dp), tint = pal.muted)
                                 DockMenu(expanded = showDockMenu, onDismiss = { showDockMenu = false }, current = dockMode, onSelect = onDockChange)
                             }
                         }
@@ -3330,7 +3331,7 @@ private fun QuickColorPicker(ed: EditorState, store: Store) {
                             store.saveIndex()
                         }
                     }
-                    .semantics { contentDescription = "펜 색 #%06X".format(colorInt and 0xFFFFFF); stateDescription = if (isSelected) "선택됨" else "선택 안 됨" }
+                    .semantics { contentDescription = S.get(R.string.ed_pen_color_06x).format(colorInt and 0xFFFFFF); stateDescription = if (isSelected) S.get(R.string.ed_selected) else S.get(R.string.ed_not_selected) }
                     .wrapContentSize()
                     .size(24.dp)
                     .clip(CircleShape)
@@ -3348,15 +3349,15 @@ private fun QuickColorPicker(ed: EditorState, store: Store) {
 @Composable
 private fun DockMenu(expanded: Boolean, onDismiss: () -> Unit, current: DockMode, onSelect: (DockMode) -> Unit) {
     val items = listOf(
-        DockMode.TOP to "상단 중앙 도킹",
-        DockMode.BOTTOM to "하단 중앙 도킹",
-        DockMode.LEFT to "좌측 세로 도킹",
-        DockMode.RIGHT to "우측 세로 도킹",
-        DockMode.TOP_LEFT to "좌상단 모서리",
-        DockMode.TOP_RIGHT to "우상단 모서리",
-        DockMode.BOTTOM_LEFT to "좌하단 모서리",
-        DockMode.BOTTOM_RIGHT to "우하단 모서리",
-        DockMode.FLOAT to "자유 이동 (플로팅)",
+        DockMode.TOP to S.get(R.string.ed_dock_top_center),
+        DockMode.BOTTOM to S.get(R.string.ed_dock_bottom_center),
+        DockMode.LEFT to S.get(R.string.ed_dock_left_vertical),
+        DockMode.RIGHT to S.get(R.string.ed_dock_right_vertical),
+        DockMode.TOP_LEFT to S.get(R.string.ed_top_left_corner),
+        DockMode.TOP_RIGHT to S.get(R.string.ed_top_right_corner),
+        DockMode.BOTTOM_LEFT to S.get(R.string.ed_bottom_left_corner),
+        DockMode.BOTTOM_RIGHT to S.get(R.string.ed_bottom_right_corner),
+        DockMode.FLOAT to S.get(R.string.ed_free_floating),
     )
     DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
         items.forEach { (mode, label) ->
@@ -3402,11 +3403,11 @@ private fun ImageCropDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     TextButton(onClick = onDismiss) {
-                        Text("취소", color = Color.White.copy(alpha = 0.85f), fontSize = Type.bodyLarge)
+                        Text(S.get(R.string.lib_cancel), color = Color.White.copy(alpha = 0.85f), fontSize = Type.bodyLarge)
                     }
-                    Text("이미지 자르기", color = Color.White, fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
+                    Text(S.get(R.string.ed_crop_image), color = Color.White, fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        IconBtn(Ico.ROTATE, "90도 회전", {
+                        IconBtn(Ico.ROTATE, S.get(R.string.ed_rotate_90), {
                             val curr = bmp ?: return@IconBtn
                             val m = Matrix().apply { postRotate(90f) }
                             bmp = Bitmap.createBitmap(curr, 0, 0, curr.width, curr.height, m, true)
@@ -3414,7 +3415,7 @@ private fun ImageCropDialog(
                             cropL = 0f; cropT = 0f; cropR = 1f; cropB = 1f
                         }, tint = Color.White, size = Dim.iconLarge)
                         TextButton(onClick = { cropL = 0f; cropT = 0f; cropR = 1f; cropB = 1f }) {
-                            Text("초기화", color = Color.White.copy(alpha = 0.85f), fontSize = Type.body)
+                            Text(S.get(R.string.ed_reset), color = Color.White.copy(alpha = 0.85f), fontSize = Type.body)
                         }
                         Button(
                             onClick = {
@@ -3447,7 +3448,7 @@ private fun ImageCropDialog(
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = pal.accent)
                         ) {
-                            Text("완료", fontWeight = FontWeight.Bold)
+                            Text(S.get(R.string.ed_done), fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -3603,11 +3604,11 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OutlinedTextField(pen.name, { set(pen.copy(name = it)) }, singleLine = true, modifier = Modifier.weight(1f), textStyle = TextStyle(fontSize = Type.bodyLarge))
-            Button(onClick = close) { Text("완료") }
+            Button(onClick = close) { Text(S.get(R.string.ed_done)) }
         }
         PenPreview(pen)
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            listOf("marker" to "볼펜", "pencil" to "연필", "pen" to "브러시", "hl" to "형광펜").forEach { (f, label) ->
+            listOf("marker" to S.get(R.string.ed_ballpoint), "pencil" to S.get(R.string.ed_pencil), "pen" to S.get(R.string.ed_brush), "hl" to S.get(R.string.ed_highlighter)).forEach { (f, label) ->
                 FilterChip(pen.family == f, { set(pen.copy(family = f, under = f == "hl")) }, label = { Text(label) })
             }
         }
@@ -3617,17 +3618,17 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
                 Box(
                     Modifier.height(Dim.touch).width(24.dp)
                         .clickable(role = Role.Button) { set(pen.copy(color = (pen.color and 0xFF000000.toInt()) or (c and 0xFFFFFF))) }
-                        .semantics { contentDescription = if ((c and 0xFFFFFF) == 0xFFFFFF) "펜 색 흰색, 야간 모드에서는 종이와 같은 색으로 보임" else "펜 색 #%06X".format(c and 0xFFFFFF); stateDescription = if (same) "선택됨" else "선택 안 됨" }
+                        .semantics { contentDescription = if ((c and 0xFFFFFF) == 0xFFFFFF) S.get(R.string.ed_pen_color_white_looks) else S.get(R.string.ed_pen_color_06x).format(c and 0xFFFFFF); stateDescription = if (same) S.get(R.string.ed_selected) else S.get(R.string.ed_not_selected) }
                         .wrapContentSize()
                         .size(24.dp).background(Color(c), CircleShape)
                         .border(if (same) 3.dp else 1.dp, if (same) pal.accent else if ((c and 0xFFFFFF) == 0xFFFFFF) pal.muted else pal.line, CircleShape)
                 )
             }
         }
-        if (ed.nightMode) Text("야간 모드에서 흰색은 종이와 같은 색으로 보여 안 보입니다. 저장된 색은 그대로예요.", fontSize = Type.caption, color = pal.muted)
+        if (ed.nightMode) Text(S.get(R.string.ed_in_night_mode_white), fontSize = Type.caption, color = pal.muted)
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("굵기", Modifier.weight(1f), fontSize = Type.body)
+                Text(S.get(R.string.ed_thickness), Modifier.weight(1f), fontSize = Type.body)
                 Text("%.1f pt".format(pen.size), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
             }
             Slider(
@@ -3638,12 +3639,12 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
         }
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("손떨림 방지", Modifier.weight(1f), fontSize = Type.body)
+                Text(S.get(R.string.ed_stabilizer), Modifier.weight(1f), fontSize = Type.body)
                 val smoothLabel = when {
-                    pen.smoothing <= 0.02f -> "꺼짐"
-                    pen.smoothing < 0.35f -> "약하게 (${(pen.smoothing * 100).roundToInt()}%)"
-                    pen.smoothing < 0.7f -> "보통 (${(pen.smoothing * 100).roundToInt()}%)"
-                    else -> "강하게 (${(pen.smoothing * 100).roundToInt()}%)"
+                    pen.smoothing <= 0.02f -> S.get(R.string.ed_off)
+                    pen.smoothing < 0.35f -> S.get(R.string.ed_light, (pen.smoothing * 100).roundToInt())
+                    pen.smoothing < 0.7f -> S.get(R.string.ed_medium, (pen.smoothing * 100).roundToInt())
+                    else -> S.get(R.string.ed_strong, (pen.smoothing * 100).roundToInt())
                 }
                 Text(smoothLabel, fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = if (pen.smoothing > 0.02f) pal.accent else pal.muted)
             }
@@ -3653,7 +3654,7 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
                 valueRange = 0f..1f,
             )
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                listOf(0f to "끔", 0.25f to "약하게", 0.5f to "보통", 0.85f to "강하게").forEach { (v, lbl) ->
+                listOf(0f to S.get(R.string.ed_off_2), 0.25f to S.get(R.string.ed_light_2), 0.5f to S.get(R.string.ed_medium_2), 0.85f to S.get(R.string.ed_strong_2)).forEach { (v, lbl) ->
                     val sel = (pen.smoothing <= 0.02f && v == 0f) || (pen.smoothing > 0.02f && Math.abs(pen.smoothing - v) < 0.15f)
                     FilterChip(
                         selected = sel,
@@ -3664,14 +3665,14 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, close: () -
             }
         }
         Column {
-            Row { Text("투명도", Modifier.weight(1f), fontSize = Type.body); Text("${(alpha * 100).roundToInt()}%", fontSize = Type.body, color = pal.muted) }
+            Row { Text(S.get(R.string.ed_opacity), Modifier.weight(1f), fontSize = Type.body); Text("${(alpha * 100).roundToInt()}%", fontSize = Type.body, color = pal.muted) }
             Slider(alpha, { set(pen.copy(color = ((it * 255).roundToInt() shl 24) or (pen.color and 0xFFFFFF))) }, valueRange = 0.05f..1f)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("글씨 아래에 칠하기", Modifier.weight(1f), fontSize = Type.body)
+            Text(S.get(R.string.ed_paint_under_writing), Modifier.weight(1f), fontSize = Type.body)
             Switch(pen.under, { set(pen.copy(under = it)) })
         }
-        if (ed.pens.size > 1) TextButton(onClick = { ed.pens.removeAt(i); ed.tool = Tool.P(0); close() }) { Text("이 펜 삭제", color = pal.danger) }
+        if (ed.pens.size > 1) TextButton(onClick = { ed.pens.removeAt(i); ed.tool = Tool.P(0); close() }) { Text(S.get(R.string.ed_delete_this_pen), color = pal.danger) }
     }
 }
 
@@ -3683,15 +3684,15 @@ private fun EraserSettings(ed: EditorState, modifier: Modifier, close: () -> Uni
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("지우개", Modifier.weight(1f), fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
-            Button(onClick = close) { Text("완료") }
+            Text(S.get(R.string.ed_eraser), Modifier.weight(1f), fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold)
+            Button(onClick = close) { Text(S.get(R.string.ed_done)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(!ed.eraserPartial, { ed.eraserPartial = false }, label = { Text("획 지우개") })
-            FilterChip(ed.eraserPartial, { ed.eraserPartial = true }, label = { Text("부분 지우개") })
+            FilterChip(!ed.eraserPartial, { ed.eraserPartial = false }, label = { Text(S.get(R.string.ed_stroke_eraser)) })
+            FilterChip(ed.eraserPartial, { ed.eraserPartial = true }, label = { Text(S.get(R.string.ed_partial_eraser)) })
         }
         Column {
-            Row { Text("크기", Modifier.weight(1f), fontSize = Type.body); Text("${ed.eraserR.roundToInt()}", fontSize = Type.body, color = pal.muted) }
+            Row { Text(S.get(R.string.ed_size), Modifier.weight(1f), fontSize = Type.body); Text("${ed.eraserR.roundToInt()}", fontSize = Type.body, color = pal.muted) }
             Slider(ed.eraserR, { ed.eraserR = it }, valueRange = 6f..60f)
         }
         Canvas(Modifier.fillMaxWidth().height(80.dp).clip(RoundedCornerShape(Radius.medium)).background(Color.White)) { // 실제 화면 px 크기 그대로
@@ -3749,8 +3750,8 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Text("텍스트 서식", fontWeight = FontWeight.Bold, fontSize = Type.bodyLarge, color = pal.text)
-            IconBtn(Ico.CLOSE, "닫기", close, modifier = Modifier.size(28.dp), tint = pal.muted, size = Dim.iconSmall)
+            Text(S.get(R.string.ed_text_format), fontWeight = FontWeight.Bold, fontSize = Type.bodyLarge, color = pal.text)
+            IconBtn(Ico.CLOSE, S.get(R.string.lib_close), close, modifier = Modifier.size(28.dp), tint = pal.muted, size = Dim.iconSmall)
         }
 
         // 1. 폰트 종류 (2줄 그리드: 나눔고딕, 나눔명조, 코딩체 / 주아체, 손글씨)
@@ -3794,7 +3795,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LineIcon(Ico.BOLD, if (curBold) pal.accent else pal.text, size = Dim.iconMedium)
-                    Text("굵게", fontSize = Type.body, fontWeight = FontWeight.Bold, color = if (curBold) pal.accent else pal.text)
+                    Text(S.get(R.string.ed_bold), fontSize = Type.body, fontWeight = FontWeight.Bold, color = if (curBold) pal.accent else pal.text)
                 }
             }
             Box(
@@ -3806,7 +3807,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     LineIcon(Ico.ITALIC, if (curItalic) pal.accent else pal.text, size = Dim.iconMedium)
-                    Text("기울이기", fontSize = Type.body, fontStyle = FontStyle.Italic, color = if (curItalic) pal.accent else pal.text)
+                    Text(S.get(R.string.ed_italic), fontSize = Type.body, fontStyle = FontStyle.Italic, color = if (curItalic) pal.accent else pal.text)
                 }
             }
         }
@@ -3814,7 +3815,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
         // 3. 글자 크기
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text("글자 크기", fontSize = Type.caption, color = pal.muted)
+                Text(S.get(R.string.ed_font_size), fontSize = Type.caption, color = pal.muted)
                 Text("${curSize.roundToInt()}pt", fontSize = Type.caption, fontWeight = FontWeight.Bold, color = pal.accent)
             }
             Slider(
@@ -3831,7 +3832,7 @@ private fun TextSettings(ed: EditorState, modifier: Modifier, close: () -> Unit)
             contentAlignment = Alignment.CenterStart
         ) {
             Text(
-                "미리보기 가나다 Aa 123",
+                S.get(R.string.ed_preview_aa_123_abc),
                 style = TextStyle(
                     fontSize = (curSize.coerceIn(10f, 24f)).sp,
                     fontFamily = AppFonts.composeFamily(curFont),
@@ -3864,10 +3865,10 @@ private fun PagePanel(
         modifier.width(panelWidth).fillMaxHeight().shadow(16.dp).background(pal.surface).pointerInput(Unit) { detectTapGestures { } }.padding(top = 8.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text("페이지", Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
-            IconBtn(if (isGrid) Ico.PAGES else Ico.GRID, "페이지 보기 방식", { isGrid = !isGrid }, modifier = Modifier.size(36.dp), tint = if (isGrid) pal.accent else pal.muted, size = Dim.iconMedium, state = if (isGrid) "격자" else "목록")
+            Text(S.get(R.string.ed_pages), Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
+            IconBtn(if (isGrid) Ico.PAGES else Ico.GRID, S.get(R.string.ed_page_view), { isGrid = !isGrid }, modifier = Modifier.size(36.dp), tint = if (isGrid) pal.accent else pal.muted, size = Dim.iconMedium, state = if (isGrid) S.get(R.string.ed_grid_2) else S.get(R.string.ed_list))
             Spacer(Modifier.width(4.dp))
-            FilterChip(marksOnly, { marksOnly = !marksOnly }, label = { Text("북마크") })
+            FilterChip(marksOnly, { marksOnly = !marksOnly }, label = { Text(S.get(R.string.ed_bookmark)) })
         }
         val filtered = remember(ed.pages.toList(), marksOnly) {
             ed.pages.withIndex().filter { !marksOnly || it.value.mark }
@@ -3891,7 +3892,7 @@ private fun PagePanel(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
                         LineIcon(Ico.PAGE_PLUS, pal.muted, size = Dim.icon)
-                        Text("빈 페이지", fontSize = Type.body, color = pal.muted)
+                        Text(S.get(R.string.ed_blank_page), fontSize = Type.body, color = pal.muted)
                     }
                 }
                 item(key = "addTemplate") {
@@ -3902,7 +3903,7 @@ private fun PagePanel(
                         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
                     ) {
                         LineIcon(Ico.PAGES, pal.accent, size = Dim.icon)
-                        Text("템플릿 불러오기", fontSize = Type.body, color = pal.accent, fontWeight = FontWeight.SemiBold)
+                        Text(S.get(R.string.ed_load_template), fontSize = Type.body, color = pal.accent, fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -3923,7 +3924,7 @@ private fun PagePanel(
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         ) {
                             LineIcon(Ico.PAGE_PLUS, pal.muted, size = Dim.iconMedium)
-                            Text("빈 페이지", fontSize = Type.body, color = pal.muted)
+                            Text(S.get(R.string.ed_blank_page), fontSize = Type.body, color = pal.muted)
                         }
                         Row(
                             Modifier.weight(1f).height(48.dp).clip(RoundedCornerShape(Radius.medium)).background(pal.accentSoft)
@@ -3932,7 +3933,7 @@ private fun PagePanel(
                             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
                         ) {
                             LineIcon(Ico.PAGES, pal.accent, size = Dim.iconMedium)
-                            Text("템플릿 추가", fontSize = Type.body, color = pal.accent, fontWeight = FontWeight.SemiBold)
+                            Text(S.get(R.string.ed_add_template), fontSize = Type.body, color = pal.accent, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -3965,20 +3966,20 @@ private fun PageItem(ed: EditorState, pdf: PdfDoc?, renderer: CanvasStrokeRender
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${i + 1}", Modifier.weight(1f), fontSize = Type.body, fontWeight = if (isCur) FontWeight.Bold else FontWeight.Normal, color = if (isCur) pal.accent else pal.muted)
-            IconBtn(Ico.BOOKMARK, "북마크", { ed.toggleMark(p) }, tint = if (p.mark) pal.accent else pal.muted, size = 17.dp, weight = if (p.mark) 2.8f else 1.8f, state = onOff(p.mark))
-            IconBtn(Ico.PAGE_PLUS, "아래에 페이지 추가", { ed.insertPage(i + 1, p.bg.takeIf { p.pdfPage < 0 } ?: "lined") }, size = 17.dp)
+            IconBtn(Ico.BOOKMARK, S.get(R.string.ed_bookmark), { ed.toggleMark(p) }, tint = if (p.mark) pal.accent else pal.muted, size = 17.dp, weight = if (p.mark) 2.8f else 1.8f, state = onOff(p.mark))
+            IconBtn(Ico.PAGE_PLUS, S.get(R.string.ed_add_page_below), { ed.insertPage(i + 1, p.bg.takeIf { p.pdfPage < 0 } ?: "lined") }, size = 17.dp)
             // 나머지는 ⋯ 메뉴로: 한 줄에 48dp 버튼 6개는 격자 칸에 들어가지 않는다
             var pageMenu by remember { mutableStateOf(false) }
             Box {
-                IconBtn(Ico.MORE, "페이지 메뉴", { pageMenu = true }, tint = pal.muted, size = 17.dp, weight = 2.6f)
+                IconBtn(Ico.MORE, S.get(R.string.ed_page_menu), { pageMenu = true }, tint = pal.muted, size = 17.dp, weight = 2.6f)
                 Menu(pageMenu, { pageMenu = false }) {
-                    MenuItem("템플릿으로 저장", Ico.PAGES, onClick = onSaveTemplate)
-                    if (i > 0) MenuItem("위로 이동", Ico.UP) { ed.movePage(p, -1) }
-                    if (i < ed.pages.lastIndex) MenuItem("아래로 이동", Ico.DOWN) { ed.movePage(p, 1) }
-                    if (ed.pages.size > 1) MenuItem("페이지 삭제", Ico.TRASH, danger = true) {
+                    MenuItem(S.get(R.string.ed_save_as_template), Ico.PAGES, onClick = onSaveTemplate)
+                    if (i > 0) MenuItem(S.get(R.string.ed_move_up), Ico.UP) { ed.movePage(p, -1) }
+                    if (i < ed.pages.lastIndex) MenuItem(S.get(R.string.ed_move_down), Ico.DOWN) { ed.movePage(p, 1) }
+                    if (ed.pages.size > 1) MenuItem(S.get(R.string.ed_delete_page), Ico.TRASH, danger = true) {
                         val ch = ed.deletePage(p)
-                        if (ch != null) snack.show("페이지를 삭제했습니다", actionLabel = "되돌리기") {
-                            if (!ed.undoIfLast(ch)) snack.show("그 뒤에 다른 편집이 있어 실행 취소 버튼으로 차례대로 되돌려야 합니다", error = true)
+                        if (ch != null) snack.show(S.get(R.string.ed_page_deleted), actionLabel = S.get(R.string.lib_undo)) {
+                            if (!ed.undoIfLast(ch)) snack.show(S.get(R.string.ed_other_edits_came_after), error = true)
                         }
                     }
                 }
@@ -4006,16 +4007,16 @@ private fun SettingsPanel(
         verticalArrangement = Arrangement.spacedBy(20.dp),
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("설정", Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
-            IconBtn(Ico.CLOSE, "닫기", close)
+            Text(S.get(R.string.ed_settings), Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
+            IconBtn(Ico.CLOSE, S.get(R.string.lib_close), close)
         }
 
         // 보기 설정: 두 쪽 보기
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("두 쪽 보기", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
-                    Text("두 페이지씩 나란히 표시", fontSize = Type.caption, color = pal.muted)
+                    Text(S.get(R.string.ed_two_page_view), fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                    Text(S.get(R.string.ed_show_two_pages_side), fontSize = Type.caption, color = pal.muted)
                 }
                 Switch(ed.spread, { ed.showSpread(!ed.spread) })
             }
@@ -4026,38 +4027,38 @@ private fun SettingsPanel(
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("움직임 줄이기", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
-                    Text("도구 모음을 놓을 때의 출렁임을 끕니다. 기기의 애니메이션 배율이 0이면 자동으로 꺼져요", fontSize = Type.caption, color = pal.muted)
+                    Text(S.get(R.string.ed_reduce_motion), fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                    Text(S.get(R.string.ed_turns_off_the_bounce), fontSize = Type.caption, color = pal.muted)
                 }
                 Switch(ed.reduceMotion, {
                     ed.reduceMotion = it
                     (settingsCtx as? MainActivity)?.getPreferences(Context.MODE_PRIVATE)?.edit()?.putBoolean("reduceMotion", it)?.apply()
                 })
             }
-            Text("앱 화면 색은 기기의 다크 모드를 따라가고, 야간 모드는 노트마다 따로 켜고 끕니다(종이와 필기 색만 바뀜).", fontSize = Type.caption, color = pal.muted)
+            Text(S.get(R.string.ed_the_app_s_colors), fontSize = Type.caption, color = pal.muted)
         }
 
         // 축소 시 좌우 정렬
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("페이지 가로 정렬 (여백 위치)", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
+            Text(S.get(R.string.ed_page_alignment_margin_position), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(ed.pageAlign == PageAlign.LEFT, { ed.setAlignment(PageAlign.LEFT) }, label = { Text("왼쪽") })
-                FilterChip(ed.pageAlign == PageAlign.CENTER, { ed.setAlignment(PageAlign.CENTER) }, label = { Text("가운데") })
-                FilterChip(ed.pageAlign == PageAlign.RIGHT, { ed.setAlignment(PageAlign.RIGHT) }, label = { Text("오른쪽") })
+                FilterChip(ed.pageAlign == PageAlign.LEFT, { ed.setAlignment(PageAlign.LEFT) }, label = { Text(S.get(R.string.ed_left)) })
+                FilterChip(ed.pageAlign == PageAlign.CENTER, { ed.setAlignment(PageAlign.CENTER) }, label = { Text(S.get(R.string.ed_center)) })
+                FilterChip(ed.pageAlign == PageAlign.RIGHT, { ed.setAlignment(PageAlign.RIGHT) }, label = { Text(S.get(R.string.ed_right)) })
             }
         }
 
         // 배경 서식 (PDF 페이지가 아닐 때)
         if (cur.pdfPage < 0) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("${ed.current + 1}쪽 배경", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
+                Text(S.get(R.string.ed_page_background, ed.current + 1), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     BACKGROUNDS.forEach { (id, label) ->
                         FilterChip(cur.bg == id, { ed.setBg(listOf(cur), id) }, label = { Text(label) })
                     }
                 }
                 Box {
-                    TextButton(onClick = { bgMenu = true }) { Text("모든 빈 페이지에 배경 일괄 적용…", fontSize = Type.body) }
+                    TextButton(onClick = { bgMenu = true }) { Text(S.get(R.string.ed_apply_a_background_to), fontSize = Type.body) }
                     Menu(bgMenu, { bgMenu = false }) {
                         BACKGROUNDS.forEach { (id, label) ->
                             MenuItem(label) { ed.setBg(ed.pages.filter { it.pdfPage < 0 }, id) }
@@ -4070,8 +4071,8 @@ private fun SettingsPanel(
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("무한 캔버스", fontSize = Type.body, fontWeight = FontWeight.SemiBold)
-                        Text("내용에 맞춰 상하좌우로 캔버스가 확장되며 여백을 자유롭게 이동", fontSize = Type.caption, color = pal.muted)
+                        Text(S.get(R.string.ed_infinite_canvas), fontSize = Type.body, fontWeight = FontWeight.SemiBold)
+                        Text(S.get(R.string.ed_the_canvas_grows_in), fontSize = Type.caption, color = pal.muted)
                     }
                     Switch(cur.grow, { ed.setGrow(cur, it) })
                 }
@@ -4080,7 +4081,7 @@ private fun SettingsPanel(
 
         // 페이지 템플릿 관리
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("페이지 템플릿", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
+            Text(S.get(R.string.ed_page_templates), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -4094,7 +4095,7 @@ private fun SettingsPanel(
             ) {
                 LineIcon(Ico.PAGE_PLUS, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("현재 페이지를 템플릿으로 저장", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
+                Text(S.get(R.string.ed_save_current_page_as), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.accent)
             }
             Row(
                 Modifier
@@ -4109,13 +4110,13 @@ private fun SettingsPanel(
             ) {
                 LineIcon(Ico.PAGES, pal.text, size = Dim.iconMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("템플릿에서 새 페이지 추가…", fontSize = Type.body, fontWeight = FontWeight.Medium, color = pal.text)
+                Text(S.get(R.string.ed_add_a_new_page), fontSize = Type.body, fontWeight = FontWeight.Medium, color = pal.text)
             }
         }
 
         // 내보내기: PDF 내보내기 버튼
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("내보내기", fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
+            Text(S.get(R.string.ed_export), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -4129,7 +4130,7 @@ private fun SettingsPanel(
             ) {
                 LineIcon(Ico.EXPORT, pal.accent, size = Dim.iconMedium)
                 Spacer(Modifier.width(8.dp))
-                Text("PDF로 내보내기", fontSize = Type.body, fontWeight = FontWeight.Medium, color = pal.text)
+                Text(S.get(R.string.ed_export_as_pdf), fontSize = Type.body, fontWeight = FontWeight.Medium, color = pal.text)
             }
         }
     }
@@ -4259,10 +4260,10 @@ private fun RulerView(ed: EditorState) {
         ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("◀ ${(ed.rulerAngle.roundToInt() % 360)}° ▶", fontSize = Type.caption, fontWeight = FontWeight.Bold, color = pal.accent)
-                Text("회전", fontSize = 10.sp, color = pal.muted)
+                Text(S.get(R.string.ed_rotate), fontSize = 10.sp, color = pal.muted)
             }
         }
-        IconBtn(Ico.CLOSE, "자 닫기", { ed.showRuler = false }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(32.dp), tint = pal.muted, size = Dim.iconSmall)
+        IconBtn(Ico.CLOSE, S.get(R.string.ed_close_ruler), { ed.showRuler = false }, modifier = Modifier.align(Alignment.CenterEnd).padding(end = 4.dp).size(32.dp), tint = pal.muted, size = Dim.iconSmall)
     }
 }
 
@@ -4357,8 +4358,8 @@ private fun TemplatePickerDialog(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("페이지 템플릿 선택", fontWeight = FontWeight.Bold, fontSize = Type.title)
-                IconBtn(Ico.CLOSE, "닫기", onDismiss, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconMedium)
+                Text(S.get(R.string.ed_choose_a_page_template), fontWeight = FontWeight.Bold, fontSize = Type.title)
+                IconBtn(Ico.CLOSE, S.get(R.string.lib_close), onDismiss, modifier = Modifier.size(32.dp), tint = pal.muted, size = Dim.iconMedium)
             }
         },
         text = {
@@ -4370,12 +4371,12 @@ private fun TemplatePickerDialog(
                     FilterChip(
                         selected = tab == 0,
                         onClick = { tab = 0 },
-                        label = { Text("내 템플릿 (${customTemplates.size})") }
+                        label = { Text(S.get(R.string.ed_my_templates, customTemplates.size)) }
                     )
                     FilterChip(
                         selected = tab == 1,
                         onClick = { tab = 1 },
-                        label = { Text("기본 양식 (${builtinTemplates.size})") }
+                        label = { Text(S.get(R.string.ed_built_in_layouts, builtinTemplates.size)) }
                     )
                 }
 
@@ -4392,13 +4393,13 @@ private fun TemplatePickerDialog(
                         ) {
                             LineIcon(Ico.PAGES, pal.muted, size = 36.dp)
                             Text(
-                                "저장된 내 템플릿이 없습니다.",
+                                S.get(R.string.ed_you_have_no_saved),
                                 fontSize = Type.body,
                                 fontWeight = FontWeight.Medium,
                                 color = pal.muted
                             )
                             Text(
-                                "설정 메뉴의 [현재 페이지를 템플릿으로 저장]으로\n나만의 양식을 언제든 등록할 수 있습니다.",
+                                S.get(R.string.ed_use_save_current_page),
                                 fontSize = Type.caption,
                                 color = pal.muted,
                                 textAlign = TextAlign.Center
@@ -4428,7 +4429,7 @@ private fun TemplatePickerDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("닫기")
+                Text(S.get(R.string.lib_close))
             }
         }
     )
@@ -4489,7 +4490,7 @@ private fun TemplateCardItem(
             }
 
             if (onDelete != null) {
-                IconBtn(Ico.TRASH, "삭제", onDelete, modifier = Modifier.align(Alignment.TopEnd).size(28.dp).padding(2.dp), tint = pal.danger, size = Dim.iconSmall)
+                IconBtn(Ico.TRASH, S.get(R.string.lib_delete), onDelete, modifier = Modifier.align(Alignment.TopEnd).size(28.dp).padding(2.dp), tint = pal.danger, size = Dim.iconSmall)
             }
         }
 
@@ -4502,10 +4503,10 @@ private fun TemplateCardItem(
         )
         Text(
             when (template.bg) {
-                "lined" -> "유선 줄노트"
-                "grid" -> "모눈종이"
-                "dot" -> "점선 노트"
-                else -> "빈 종이"
+                "lined" -> S.get(R.string.ed_lined_notebook)
+                "grid" -> S.get(R.string.ed_grid_paper)
+                "dot" -> S.get(R.string.ed_dot_notebook)
+                else -> S.get(R.string.ed_blank_paper)
             },
             fontSize = Type.caption,
             color = pal.muted

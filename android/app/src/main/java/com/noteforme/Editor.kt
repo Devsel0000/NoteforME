@@ -129,6 +129,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -175,6 +176,7 @@ import java.util.IdentityHashMap
 import java.util.concurrent.Executors
 import android.util.LruCache
 import kotlin.math.abs
+import kotlin.math.cos
 import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
@@ -393,6 +395,14 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     var rulerWPx by mutableFloatStateOf(0f)
     var rulerHPx by mutableFloatStateOf(0f)
     var rulerLockedEdge = 0
+    private var rulerId = -1 // 자 본체를 끌고 있는 포인터
+    private var rulerAt = Offset.Zero
+
+    private fun onRuler(x: Float, y: Float): Boolean {
+        val rad = Math.toRadians(rulerAngle.toDouble())
+        val dx = x - rulerCenter.x; val dy = y - rulerCenter.y
+        return showRuler && abs(dx * cos(rad) + dy * sin(rad)) <= rulerWPx / 2 && abs(-dx * sin(rad) + dy * cos(rad)) <= rulerHPx / 2
+    }
     private var isDraggingScroll = false
     private var isFlingableScroll = false
     private var penScroll = false
@@ -447,10 +457,20 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
     }
 
     fun setView(w: Float, h: Float) {
+        if (w <= 0f) return
         val first = viewW == 0f
+        val widthChanged = w != viewW
+        val rel = zoom / fitZoom
+        val midX = (viewW / 2 - offX) / zoom
+        val midY = (viewH / 2 - offY) / zoom
         viewW = w; viewH = h
         fitZoom = w * 0.96f / contentW
         if (first) zoom = fitZoom
+        else if (widthChanged) { // 회전, 화면 분할: 화면 너비에 대한 배율(%)과 가운데 보던 곳을 유지. 맨 위였으면 맨 위 그대로
+            zoom = fitZoom * rel
+            offX = w / 2 - midX * zoom
+            offY = if (offY >= 0f) 0f else h / 2 - midY * zoom
+        }
         clamp()
         reveal()
         if (first) goTo(startPage)
@@ -912,6 +932,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (ev.actionMasked == MotionEvent.ACTION_DOWN) {
                     blockFingers = false
+                    rulerId = -1
                     tap = if (tool == Tool.Text && !readOnly) ev.x to ev.y else null
                     twoFingerTapCandidate = false
                 } else {
@@ -931,6 +952,13 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                 val stylus = !readOnly && (!finger || fingerDraw) // 읽기 모드: 펜도 손가락처럼 이동/확대만
                 val x = ev.getX(i)
                 val y = ev.getY(i)
+                // 자 본체: 끌면 자가 움직임. 필기 도구로 댄 펜만 지나가서 가까운 가장자리를 따라 그려짐
+                if (rulerId == -1 && gesture == null && !(t == MotionEvent.TOOL_TYPE_STYLUS && !readOnly && tool is Tool.P) && onRuler(x, y)) {
+                    rulerId = ev.getPointerId(i); rulerAt = Offset(x, y)
+                    blockFingers = true; tap = null; twoFingerTapCandidate = false
+                    return true
+                }
+                if (rulerId != -1) twoFingerTapCandidate = false
                 val isStylusButton = (ev.buttonState and (MotionEvent.BUTTON_STYLUS_PRIMARY or MotionEvent.BUTTON_SECONDARY)) != 0
                 when {
                     // 선택 영역은 손가락으로도 옮길 수 있음
@@ -994,6 +1022,12 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                 }
             }
             MotionEvent.ACTION_MOVE -> {
+                val ri = if (rulerId == -1) -1 else ev.findPointerIndex(rulerId)
+                if (ri >= 0) {
+                    val o = Offset(ev.getX(ri), ev.getY(ri))
+                    if (penId == -1) rulerCenter += o - rulerAt // 자를 누른 채 긋는 동안에는 자를 고정
+                    rulerAt = o
+                }
                 tap?.let { (x, y) -> if (hypot(ev.x - x, ev.y - y) > 16) tap = null }
                 if (twoFingerTapCandidate) {
                     if (ev.pointerCount != 2 || mode != 0 ||
@@ -1123,6 +1157,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                         return true
                     }
                 }
+                if (ev.getPointerId(i) == rulerId) rulerId = -1
                 if (isUp) {
                     blockFingers = false
                     twoFingerTapCandidate = false
@@ -1189,7 +1224,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
                 finishErase()
                 if (grab != 0) commitSel()
                 lasso.clear(); lassoPage = null
-                penId = -1; strokeId = null; gesture = null; gStart = null; mode = 0; blockFingers = false; tap = null; penScroll = false; overDragY = 0f; cancelOverDragHold(); twoFingerTapCandidate = false
+                penId = -1; rulerId = -1; strokeId = null; gesture = null; gStart = null; mode = 0; blockFingers = false; tap = null; penScroll = false; overDragY = 0f; cancelOverDragHold(); twoFingerTapCandidate = false
                 isDraggingScroll = false
                 isFlingableScroll = false
                 flingJob?.cancel()
@@ -1465,7 +1500,7 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         if (inks.isEmpty() && texts.isEmpty() && images.isEmpty()) return
         val box = RectF()
         for (ink in inks) ink.bounds?.let { box.union(it.xMin, it.yMin, it.xMax, it.yMax) }
-        for (t in texts) box.union(t.x, t.y, t.x + t.w, t.y + t.size * 2)
+        for (t in texts) box.union(t.x, t.y, t.x + t.w, t.y + max(t.shownH, t.size * 2))
         for (im in images) box.union(im.x, im.y, im.x + im.w, im.y + im.h)
         sel = Sel(p, inks, texts, images, box)
     }
@@ -1966,7 +2001,7 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, load: NoteLoad.Ok
                 modifier = Modifier.fillMaxSize().pointerInteropFilter { ed.onTouch(it) },
             )
             TextBoxesLayer(ed)
-            SelectionActionBar(ed, onCrop = { cropTargetImage = it })
+            if (ed.showRuler) RulerView(ed) // 도구바와 펜 설정창보다 아래: 자가 설정창을 가리지 않게
 
             cropTargetImage?.let { targetImg ->
                 ImageCropDialog(
@@ -1990,8 +2025,8 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, load: NoteLoad.Ok
                 setPenSettings = { penSettings = it },
                 viewportCoords = viewportCoords,
             )
+            SelectionActionBar(ed, onCrop = { cropTargetImage = it }) // 도구바보다 위: 가장자리에서 골라도 버튼이 가려지지 않게
 
-            if (ed.showRuler) RulerView(ed)
             OverDragFooter(ed, Modifier.align(Alignment.BottomCenter))
 
             if (pagePanel) PagePanel(
@@ -2092,16 +2127,23 @@ private fun SelectionActionBar(ed: EditorState, onCrop: (PageImage) -> Unit) {
     val snack = LocalSnacker.current
     val selSingleImg = if (s.images.size == 1 && s.inks.isEmpty() && s.texts.isEmpty()) s.images.first() else null
     Row(
-        Modifier.offset {
-            val r = ed.selScreenRect() ?: return@offset IntOffset(-10000, -10000)
-            val barW = if (selSingleImg != null) 360f else 250f
-            val x = r.left.coerceIn(12f, max(12f, ed.viewW - barW))
-            val y = if (r.bottom + 60f < ed.viewH) r.bottom + 16f else (r.top - 54f).coerceAtLeast(16f)
-            IntOffset(x.roundToInt(), y.roundToInt())
+        Modifier.layout { measurable, constraints -> // 막대의 실제 크기로 자리를 잡아 화면 밖으로 잘리지 않게
+            val m = 12.dp.roundToPx()
+            val bar = measurable.measure(constraints.copy(minWidth = 0, minHeight = 0, maxWidth = max(0, constraints.maxWidth - 2 * m)))
+            layout(bar.width, bar.height) {
+                val r = ed.selScreenRect() ?: return@layout
+                if (r.bottom < 0f || r.top > ed.viewH) return@layout // 선택한 곳이 화면 밖이면 막대도 숨김
+                val maxX = max(m, ed.viewW.roundToInt() - bar.width - m)
+                val maxY = max(m, ed.viewH.roundToInt() - bar.height - m)
+                val below = r.bottom.roundToInt() + m
+                val above = r.top.roundToInt() - bar.height - m
+                bar.place(r.left.roundToInt().coerceIn(m, maxX), if (below <= maxY) below else if (above >= m) above else maxY)
+            }
         }
             .shadow(8.dp, RoundedCornerShape(Radius.medium))
             .background(pal.surface, RoundedCornerShape(Radius.medium))
             .border(1.dp, pal.line, RoundedCornerShape(Radius.medium))
+            .horizontalScroll(rememberScrollState()) // 좁은 화면에서 버튼이 다 안 들어가면 옆으로 밀어서
             .padding(horizontal = 6.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(2.dp)
@@ -3363,13 +3405,14 @@ private fun QuickColorPicker(ed: EditorState, store: Store) {
         modifier = Modifier.padding(horizontal = 2.dp)
     ) {
         Swatches.forEach { colorInt ->
-            val isSelected = curColor == colorInt
+            val isSelected = curColor != null && (curColor and 0xFFFFFF) == (colorInt and 0xFFFFFF)
             // 눈에 보이는 원은 24dp 그대로, 눌리는 영역은 세로 48dp (가로는 한 줄에 10개라 간격만큼)
             Box(
                 Modifier.height(Dim.touch).width(24.dp)
                     .clickable(role = Role.Button) {
                         if (curPenIdx in ed.pens.indices) {
-                            ed.pens[curPenIdx] = ed.pens[curPenIdx].copy(color = colorInt)
+                            val pen = ed.pens[curPenIdx]
+                            ed.pens[curPenIdx] = pen.copy(color = (pen.color and 0xFF000000.toInt()) or (colorInt and 0xFFFFFF)) // 투명도는 그대로 (형광펜이 글씨를 덮지 않게)
                             if (ed.tool !is Tool.P) ed.tool = Tool.P(curPenIdx)
                             store.saveIndex()
                         }
@@ -4237,7 +4280,7 @@ private fun SettingsPanel(
     }
 }
 
-/** 원노트식 글상자: 글상자 도구일 때만 편집, 위쪽 막대로 이동, 오른쪽 손잡이로 너비 조절. 비우면 사라짐 */
+/** 펜 위치를 자 가장자리로 옮김 → (x, y, 1 위쪽 / 2 아래쪽). 자에서 멀면 null. 자 본체 위에서는 가까운 가장자리로 (종이 자처럼 자 위에는 그려지지 않음) */
 fun projectToRulerEdge(
     x: Float, y: Float,
     cx: Float, cy: Float,
@@ -4261,17 +4304,18 @@ fun projectToRulerEdge(
     val distTop = Math.abs(localY - (-halfH))
     val distBottom = Math.abs(localY - halfH)
     val snapThreshold = 55f
+    val onBody = Math.abs(localY) <= halfH
 
     val edge = when {
         lockedEdge == 1 -> 1
         lockedEdge == 2 -> 2
-        distTop <= snapThreshold && distTop <= distBottom -> 1
-        distBottom <= snapThreshold -> 2
+        (onBody || distTop <= snapThreshold) && distTop <= distBottom -> 1
+        onBody || distBottom <= snapThreshold -> 2
         else -> return null
     }
 
     val curDist = if (edge == 1) distTop else distBottom
-    if (lockedEdge != 0 && curDist > 120f) return null
+    if (lockedEdge != 0 && curDist > 120f && !onBody) return null
 
     val targetLocalY = if (edge == 1) -halfH else halfH
     val targetLocalX = localX.coerceIn(-halfW, halfW)
@@ -4301,29 +4345,7 @@ private fun RulerView(ed: EditorState) {
             .shadow(12.dp, RoundedCornerShape(Radius.medium))
             .background(pal.surface.copy(alpha = 0.85f), RoundedCornerShape(Radius.medium))
             .border(1.5.dp, pal.line, RoundedCornerShape(Radius.medium))
-            .pointerInput(ed.tool) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    if (down.type == PointerType.Stylus && ed.tool is Tool.P) {
-                        return@awaitEachGesture
-                    }
-                    down.consume()
-                    while (true) {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.find { it.id == down.id } ?: break
-                        if (!change.pressed) break
-                        val dragAmount = change.position - change.previousPosition
-                        change.consume()
-
-                        val rad = Math.toRadians(ed.rulerAngle.toDouble())
-                        val cos = Math.cos(rad).toFloat()
-                        val sin = Math.sin(rad).toFloat()
-                        val screenDx = dragAmount.x * cos - dragAmount.y * sin
-                        val screenDy = dragAmount.x * sin + dragAmount.y * cos
-                        ed.rulerCenter += Offset(screenDx, screenDy)
-                    }
-                }
-            }
+        // 본체에는 입력 처리를 두지 않음: 겹친 화면은 맨 위만 입력을 받아서, 여기서 받으면 자 위에서 시작한 획이 필기 화면에 닿지 않음. 끌기는 EditorState.onTouch가 함
     ) {
         val isDark = pal.dark
         Canvas(Modifier.fillMaxSize()) {
@@ -4343,18 +4365,17 @@ private fun RulerView(ed: EditorState) {
                 .background(pal.surface.copy(alpha = 0.93f))
                 .border(1.5.dp, pal.accent.copy(alpha = 0.5f), CircleShape)
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
+                    var raw = 0f // 45° 단위로 맞추기 전 각도. 맞춘 각도에 더하면 천천히 끌 때 0°에서 빠져나오지 못함
+                    detectDragGestures(onDragStart = { raw = ed.rulerAngle }) { change, dragAmount ->
                         change.consume()
                         val rad = Math.toRadians(ed.rulerAngle.toDouble())
                         val cos = Math.cos(rad).toFloat()
                         val sin = Math.sin(rad).toFloat()
                         val screenDx = dragAmount.x * cos - dragAmount.y * sin
                         val delta = screenDx * 0.4f
-                        var newAngle = (ed.rulerAngle + delta) % 360f
-                        if (newAngle < 0f) newAngle += 360f
+                        raw = ((raw + delta) % 360f + 360f) % 360f
                         val cardinals = listOf(0f, 45f, 90f, 135f, 180f, 225f, 270f, 315f, 360f)
-                        val snap = cardinals.find { Math.abs(newAngle - it) < 2.5f }
-                        ed.rulerAngle = snap ?: newAngle
+                        ed.rulerAngle = cardinals.find { Math.abs(raw - it) < 2.5f } ?: raw
                     }
                 },
             contentAlignment = Alignment.Center
@@ -4391,6 +4412,7 @@ private fun TextBoxView(ed: EditorState, p: Page, t: TextBox) {
             Modifier
                 .offset { IntOffset(((ed.left(p) + t.x) * ed.zoom + ed.offX).roundToInt(), ((ed.top(p) + t.y) * ed.zoom + ed.offY).roundToInt()) }
                 .width(with(d) { (t.w * z).toDp() })
+                .onSizeChanged { t.shownH = it.height / z }
                 .padding(pad),
             style = style
         )

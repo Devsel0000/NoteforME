@@ -268,18 +268,19 @@ private val pencilBrush by lazy @SuppressLint("RestrictedApi") {
                             enabledToolTypes = setOf(InputToolType.STYLUS),
                         ),
                         // 3) 틸트(기울기) -> 굵기 확장: 펜을 눕히면 연필심 옆면으로 칠하듯 넓어짐 (Shading)
+                        // 0 = 종이에 수직, 커질수록 눕힘. 보통 글씨 쓰는 각도(약 43°까지)는 그대로 두고 60°에서 최대 (펜 대부분이 60° 안팎까지만 알려 줌)
                         BrushBehavior(
                             BrushBehavior.Source.TILT_IN_RADIANS, BrushBehavior.Target.WIDTH_MULTIPLIER,
-                            sourceValueRangeStart = 0.4f, sourceValueRangeEnd = 1.1f,
-                            targetModifierRangeStart = 2.0f, targetModifierRangeEnd = 1.0f,
+                            sourceValueRangeStart = 0.75f, sourceValueRangeEnd = 1.05f,
+                            targetModifierRangeStart = 1.0f, targetModifierRangeEnd = 2.0f,
                             responseTimeMillis = 25L,
                             enabledToolTypes = setOf(InputToolType.STYLUS),
                         ),
                         // 4) 틸트(기울기) -> 불투명도: 눕혀서 넓게 칠할 때는 연하게 음영 표현
                         BrushBehavior(
                             BrushBehavior.Source.TILT_IN_RADIANS, BrushBehavior.Target.OPACITY_MULTIPLIER,
-                            sourceValueRangeStart = 0.4f, sourceValueRangeEnd = 1.1f,
-                            targetModifierRangeStart = 0.7f, targetModifierRangeEnd = 1.0f,
+                            sourceValueRangeStart = 0.75f, sourceValueRangeEnd = 1.05f,
+                            targetModifierRangeStart = 1.0f, targetModifierRangeEnd = 0.7f,
                             responseTimeMillis = 25L,
                             enabledToolTypes = setOf(InputToolType.STYLUS),
                         ),
@@ -349,6 +350,7 @@ class TextBox(
     /** 줄 간격(pt). 0이면 글꼴 기본값. 저장 시 0이 아닐 때만 기록해 옛 파일과 호환 */
     var lineHeight by mutableFloatStateOf(lineHeight)
     var fresh = false // 방금 만들어서 아직 되돌리기 기록 전
+    var shownH = 0f // 화면에 그려진 높이(pt). 저장하지 않음. 올가미 선택 상자 크기에 씀
 }
 
 class PageImage(file: String, x: Float, y: Float, w: Float, h: Float, rot: Float = 0f) {
@@ -1466,6 +1468,11 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                             w.value(if (hasP) r2(si.pressure) else -1.0)
                         }
                         w.endArray()
+                        if (k.savesTilt) {
+                            w.name("l").beginArray()
+                            for (i in 0 until inp.size) { inp.populate(i, si); w.value(r2(si.tiltRadians)) }
+                            w.endArray()
+                        }
                         w.endObject()
                     }
                     w.endArray()
@@ -1563,6 +1570,9 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         ioSaveScope.launch { runCatching { block() } }
     }
 
+    /** 기울기는 연필만 씀. 저장하지 않으면 눕혀 칠한 획이 다시 열 때 가늘어짐. 옛 버전은 모르는 키라 건너뜀 */
+    private val Ink.savesTilt get() = family == "pencil" && stroke.inputs.hasTilt()
+
     private fun inkToJson(k: Ink): JSONObject {
         val b = k.stroke.brush
         val inp = k.stroke.inputs
@@ -1573,8 +1583,10 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             inp.populate(i, si)
             a.put(r2(si.x)).put(r2(si.y)).put(si.elapsedTimeMillis).put(if (hasP) r2(si.pressure) else -1.0)
         }
-        return JSONObject().put("f", k.family).put("u", k.under).put("c", b.colorIntArgb).put("s", b.size.toDouble())
+        val o = JSONObject().put("f", k.family).put("u", k.under).put("c", b.colorIntArgb).put("s", b.size.toDouble())
             .put("t", inp.getToolType().value).put("p", a)
+        if (k.savesTilt) o.put("l", JSONArray().also { l -> for (i in 0 until inp.size) { inp.populate(i, si); l.put(r2(si.tiltRadians)) } })
+        return o
     }
 
     private fun inkFromJson(o: JSONObject): Ink {
@@ -1584,6 +1596,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             else -> InputToolType.STYLUS
         }
         val a = o.getJSONArray("p")
+        val tilts = o.optJSONArray("l")?.takeIf { it.length() * 4 == a.length() }
         val batch = MutableStrokeInputBatch()
         var last: Triple<Float, Float, Long>? = null
         for (i in 0 until a.length() step 4) {
@@ -1594,7 +1607,10 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             if (cur == last) continue // 저장 때 소수 둘째 자리로 반올림 → 이웃한 점이 똑같아질 수 있음. 라이브러리는 중복 점을 거부
             last = cur
             val p = a.getDouble(i + 3).toFloat()
-            batch.add(tool, x, y, t, pressure = if (p < 0) StrokeInput.NO_PRESSURE else p)
+            batch.add(
+                tool, x, y, t, pressure = if (p < 0) StrokeInput.NO_PRESSURE else p,
+                tiltRadians = tilts?.getDouble(i / 4)?.toFloat() ?: StrokeInput.NO_TILT,
+            )
         }
         val f = o.getString("f")
         val brush = Brush.createWithColorIntArgb(familyOf(f), o.getInt("c"), o.getDouble("s").toFloat(), EPSILON)

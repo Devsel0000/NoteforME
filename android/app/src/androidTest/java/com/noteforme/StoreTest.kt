@@ -45,14 +45,14 @@ class StoreTest {
 
     private fun ink(family: String, color: Int): Ink {
         val b = MutableStrokeInputBatch()
-        for (i in 0 until 40) b.add(InputToolType.STYLUS, 100f + i * 3.25f, 200f + i * i * 0.1f, i * 8L, pressure = 0.2f + i * 0.01f)
+        for (i in 0 until 40) b.add(InputToolType.STYLUS, 100f + i * 3.25f, 200f + i * i * 0.1f, i * 8L, pressure = 0.2f + i * 0.01f, tiltRadians = 0.5f + i * 0.02f)
         return Ink(Stroke(Brush.createWithColorIntArgb(familyOf(family), color, 3f, EPSILON), b), family, under = family == "hl")
     }
 
     private fun samplePages() = listOf(
         Page(595f, 842f, 3, "grid").apply {
             grow = true; mark = true
-            inks += ink("pen", 0xFF1C1C1E.toInt()); inks += ink("hl", 0x80FFD600.toInt())
+            inks += ink("pen", 0xFF1C1C1E.toInt()); inks += ink("hl", 0x80FFD600.toInt()); inks += ink("pencil", 0xFF1C1C1E.toInt())
             images += PageImage("a.jpg", 10f, 20f, 100f, 50f, 90f)
             texts += TextBox(40f, 60f, 300f, "첫 줄\n\"둘째\" 줄 ✨", 14f, "serif", bold = true, italic = true, lineHeight = 24f)
             tapes += Tape(1f, 2f, 30f, 12f, 0xFFFDE68A.toInt(), false, arrayListOf(1f, 2f, 3.5f, 4f))
@@ -83,12 +83,26 @@ class StoreTest {
                     x.stroke.inputs.populate(i, p); y.stroke.inputs.populate(i, q)
                     assertEquals(p.x, q.x, 0.006f); assertEquals(p.y, q.y, 0.006f); assertEquals(p.pressure, q.pressure, 0.006f)
                     assertEquals(p.elapsedTimeMillis, q.elapsedTimeMillis)
+                    if (x.family == "pencil") assertEquals(p.tiltRadians, q.tiltRadians, 0.006f) else assertFalse(q.hasTilt) // 기울기는 쓰는 펜만 저장
                 }
             }
         }
         val im = got[0].images.single(); assertEquals(listOf<Any>("a.jpg", 10f, 20f, 100f, 50f, 90f), listOf<Any>(im.file, im.x, im.y, im.w, im.h, im.rot))
         val t = got[0].texts.single(); assertEquals(listOf<Any>("첫 줄\n\"둘째\" 줄 ✨", 14f, "serif", true, true, 24f), listOf<Any>(t.text, t.size, t.fontFamily, t.bold, t.italic, t.lineHeight))
         val tp = got[0].tapes.single(); assertFalse(tp.filled); assertEquals(listOf(1f, 2f, 3.5f, 4f), tp.pts.toList())
+    }
+
+    /** 연필은 눕힐수록 넓게. 똑바로 세우거나 보통 각도로 쓰면 기울기를 모르는 옛 획과 같은 굵기 */
+    @Test
+    fun pencilWidensOnlyWhenLaidDown() {
+        fun width(tilt: Float): Float {
+            val b = MutableStrokeInputBatch()
+            for (i in 0 until 40) b.add(InputToolType.STYLUS, 0f, i * 4f, i * 20L, pressure = 0.5f, tiltRadians = tilt) // 세로 획: 이 촉은 가로 폭만 넓어짐
+            return Stroke(Brush.createWithColorIntArgb(familyOf("pencil"), 0xFF000000.toInt(), 6f, EPSILON), b).shape.computeBoundingBox()!!.width
+        }
+        val plain = width(StrokeInput.NO_TILT)
+        assertEquals(plain, width(0f), 0.05f); assertEquals(plain, width(0.6f), 0.05f)
+        assertTrue("눕힘 ${width(1.05f)} > 기본 $plain", width(1.05f) > plain * 1.5f)
     }
 
     @Test
@@ -111,7 +125,7 @@ class StoreTest {
         f.writeText(f.readText().replace("\"f\":\"a.jpg\"", "\"zz\":1"))
         val r = s.loadNote(meta) as NoteLoad.Ok
         assertEquals(1, r.lost)
-        assertEquals(2, r.pages[0].inks.size); assertEquals(1, r.pages[0].texts.size); assertEquals(0, r.pages[0].images.size)
+        assertEquals(3, r.pages[0].inks.size); assertEquals(1, r.pages[0].texts.size); assertEquals(0, r.pages[0].images.size)
         assertTrue(File(dir, "notes/${meta.id}.broken.json").readText().contains("\"zz\":1"))
     }
 
@@ -174,7 +188,7 @@ class StoreTest {
         val hurtBytes = noteJson(hurt.id).readBytes()
         val r = runBlocking { s.importBackup(ByteArrayInputStream(zip)) }
         assertEquals(listOf(0, 1, 0), listOf(r.added, r.updated, r.skipped)) // 백업 시각이 같아도 깨진 노트는 되살아남
-        assertEquals(2, s.pages(hurt)[0].inks.size)
+        assertEquals(3, s.pages(hurt)[0].inks.size)
         assertArrayEquals(hurtBytes, File(dir, "notes/${hurt.id}.broken.json").readBytes()) // 열어 본 적 없어도 깨진 원본은 남김
 
         // 반대로 백업 쪽이 깨졌으면: 백업이 더 새것이라도 지금 노트를 덮지 않음

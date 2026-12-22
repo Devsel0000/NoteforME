@@ -16,7 +16,7 @@
 **PDF**
 - 원본을 그대로 보관하고 확대할 때마다 다시 그려 확대해도 선명
 - 두 쪽 보기, 읽기 모드(필기 잠금), 북마크
-- 필기를 포함해 PDF로 내보내기 (필기와 글상자는 벡터)
+- 필기를 포함해 PDF로 내보내기 (필기·글상자·종이 무늬는 벡터, 연필 획은 질감을 살려 그림)
 
 **노트 관리**
 - 폴더·하위 폴더(길게 눌러 끌어서 정리), 검색, 첫 페이지 썸네일
@@ -38,6 +38,7 @@ cd android
 gradlew.bat assembleDebug
 gradlew.bat installDebug          # 연결된 기기에 설치
 gradlew.bat testDebugUnitTest lintDebug
+gradlew.bat connectedItestAndroidTest   # 저장·복구 테스트. 기기나 에뮬레이터 필요. 이름이 다른 앱(com.noteforme.itest)으로 돌아 내 노트는 그대로
 ```
 
 APK는 `android/app/build/outputs/apk/debug/`에 생긴다.
@@ -63,7 +64,7 @@ APK는 `android/app/build/outputs/apk/debug/`에 생긴다.
 ## 알려진 한계
 
 - 필압 브러시와 PDF 벡터 내보내기는 `androidx.ink`의 내부용 API를 쓴다. 라이브러리를 올릴 때 먼저 확인할 것
-- 내보낸 PDF의 원본 페이지는 그림(216dpi)으로 들어간다
+- 내보낸 PDF의 원본 페이지와 연필 획은 그림(216dpi, 긴 변 4096px 상한)으로 들어간다. 연필 획은 다른 펜 획 위에 올라가므로 겹친 곳의 앞뒤가 화면과 다를 수 있다
 - PDF 목차는 읽지 못한다(`PdfRenderer`가 제공하지 않음). 대신 북마크를 쓴다
 - 클라우드 동기화는 아직 없다
 

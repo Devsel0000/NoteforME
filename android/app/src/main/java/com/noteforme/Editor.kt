@@ -67,7 +67,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.FilterChip
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.IconButton
@@ -463,13 +462,14 @@ class EditorState(val pages: MutableList<Page>, val pens: MutableList<Pen>) {
         val rel = zoom / fitZoom
         val midX = (viewW / 2 - offX) / zoom
         val midY = (viewH / 2 - offY) / zoom
+        val atTop = offY >= -gap * zoom // 노트를 열면 첫 쪽 위 여백의 절반이 접힌 자리에서 시작
         viewW = w; viewH = h
         fitZoom = w * 0.96f / contentW
         if (first) zoom = fitZoom
         else if (widthChanged) { // 회전, 화면 분할: 화면 너비에 대한 배율(%)과 가운데 보던 곳을 유지. 맨 위였으면 맨 위 그대로
             zoom = fitZoom * rel
             offX = w / 2 - midX * zoom
-            offY = if (offY >= 0f) 0f else h / 2 - midY * zoom
+            offY = if (atTop) 0f else h / 2 - midY * zoom
         }
         clamp()
         reveal()
@@ -2460,6 +2460,7 @@ private fun DraggableToolPaletteOverlay(
         ed = ed,
         store = store,
         dockMode = dockMode,
+        compact = compact,
         collapseProgress = { collapseAnim.value },
         isSnapping = { isBarDragging && previewDock != DockMode.FLOAT },
         viewportCoords = viewportCoords,
@@ -2836,8 +2837,13 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                     TopBarMore(ed, level, more, { more = false }, read, pages, settings, image)
                 }
             } else {
-                IconBtn(Ico.SEARCH, S.get(R.string.ed_search_in_document), { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
-                IconBtn(Ico.MOON, S.get(R.string.ed_night_mode), { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
+                // 휴대폰: 쓰는 동안 자주 누르는 실행 취소·다시 실행이 먼저. 검색·야간 모드는 ⋯ 안에도 있음
+                if (!ed.readOnly) {
+                    IconBtn(Ico.UNDO, S.get(R.string.ed_undo), ed::undo, enabled = ed.canUndo, tint = if (ed.canUndo) pal.text else pal.disabled, size = Dim.iconLarge)
+                    IconBtn(Ico.REDO, S.get(R.string.ed_redo), ed::redo, enabled = ed.canRedo, tint = if (ed.canRedo) pal.text else pal.disabled, size = Dim.iconLarge)
+                }
+                if (ed.readOnly || ed.searchOpen) IconBtn(Ico.SEARCH, S.get(R.string.ed_search_in_document), { ed.searchOpen = !ed.searchOpen; if (!ed.searchOpen) ed.performSearch("") }, tint = if (ed.searchOpen) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.searchOpen), on = ed.searchOpen)
+                if (ed.readOnly) IconBtn(Ico.MOON, S.get(R.string.ed_night_mode), { ed.nightMode = !ed.nightMode }, tint = if (ed.nightMode) pal.accent else pal.text, size = Dim.iconLarge, state = onOff(ed.nightMode), on = ed.nightMode)
                 Box {
                     IconBtn(Ico.MORE, S.get(R.string.ed_more), { more = true }, size = Dim.iconLarge, weight = 2.6f)
                     Menu(more, { more = false }) {
@@ -2853,8 +2859,6 @@ private fun TopBar(ed: EditorState, store: Store, meta: NoteMeta, compact: Boole
                         MenuItem(if (ed.readOnly) S.get(R.string.ed_edit_mode) else S.get(R.string.ed_read_mode), Ico.EDIT, onClick = read)
                         if (!ed.readOnly) {
                             MenuItem(if (ed.fingerDraw) S.get(R.string.ed_turn_finger_drawing_off) else S.get(R.string.ed_turn_finger_drawing_on), Ico.HAND) { ed.fingerDraw = !ed.fingerDraw }
-                            MenuItem(S.get(R.string.ed_undo), Ico.UNDO, onClick = ed::undo)
-                            MenuItem(S.get(R.string.ed_redo), Ico.REDO, onClick = ed::redo)
                         }
                     }
                 }
@@ -3053,6 +3057,7 @@ private fun ToolPalette(
     ed: EditorState,
     store: Store,
     dockMode: DockMode,
+    compact: Boolean,
     collapseProgress: () -> Float,
     isSnapping: () -> Boolean,
     viewportCoords: LayoutCoordinates?,
@@ -3078,6 +3083,11 @@ private fun ToolPalette(
     val isHorizontalEdge = dockMode == DockMode.TOP || dockMode == DockMode.BOTTOM ||
         dockMode == DockMode.TOP_LEFT || dockMode == DockMode.TOP_RIGHT ||
         dockMode == DockMode.BOTTOM_LEFT || dockMode == DockMode.BOTTOM_RIGHT
+
+    @Composable fun EraserAndLasso() {
+        ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, S.get(R.string.ed_eraser)) { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
+        ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, S.get(R.string.ed_lasso_select)) { ed.tool = Tool.Lasso }
+    }
 
     val density = LocalDensity.current
     val bubblePx = with(density) { 56.dp.roundToPx() }
@@ -3254,6 +3264,7 @@ private fun ToolPalette(
                         }
                         Row(
                             Modifier
+                                .weight(1f, fill = false)
                                 .horizontalScroll(rememberScrollState())
                                 .graphicsLayer {
                                     val p = collapseProgress().coerceIn(0f, 1f)
@@ -3272,8 +3283,7 @@ private fun ToolPalette(
                                 }
                             }
                             Box(Modifier.padding(horizontal = 6.dp).width(1.dp).height(32.dp).background(pal.line))
-                            ToolGlyph("eraser", Color.Unspecified, ed.tool == Tool.Eraser, S.get(R.string.ed_eraser)) { if (ed.tool == Tool.Eraser) toggleSettings() else ed.tool = Tool.Eraser }
-                            ToolGlyph("lasso", Color.Unspecified, ed.tool == Tool.Lasso, S.get(R.string.ed_lasso_select)) { ed.tool = Tool.Lasso }
+                            if (!compact) EraserAndLasso()
                             ToolGlyph("text", Color.Unspecified, ed.tool == Tool.Text, S.get(R.string.ed_text_box)) {
                                 if (ed.tool == Tool.Text) toggleSettings() else ed.tool = Tool.Text
                             }
@@ -3301,6 +3311,14 @@ private fun ToolPalette(
                                 IconBtn(Ico.DOCK, S.get(R.string.ed_toolbar_position), { showDockMenu = true }, modifier = Modifier.size(36.dp), tint = pal.muted)
                                 DockMenu(expanded = showDockMenu, onDismiss = { showDockMenu = false }, current = dockMode, onSelect = onDockChange)
                             }
+                        }
+                        // 휴대폰: 막대가 화면보다 길어 스크롤되므로, 자주 쓰는 지우개·올가미는 늘 보이게 오른쪽에 고정
+                        if (compact) Row(
+                            Modifier.graphicsLayer { alpha = (1f - collapseProgress().coerceIn(0f, 1f) / 0.48f).coerceIn(0f, 1f) },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.padding(horizontal = 4.dp).width(1.dp).height(32.dp).background(pal.line))
+                            EraserAndLasso()
                         }
                     }
                 }
@@ -3686,7 +3704,7 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, maxH: Dp, w
         listOf("marker" to S.get(R.string.ed_ballpoint), "pencil" to S.get(R.string.ed_pencil), "pen" to S.get(R.string.ed_brush), "hl" to S.get(R.string.ed_highlighter)).forEach { (f, label) ->
             val on = pen.family == f
             Box(
-                Modifier.weight(1f).heightIn(min = Dim.touch - 8.dp).clip(RoundedCornerShape(Radius.small))
+                Modifier.weight(label.length.coerceAtLeast(6).toFloat()).heightIn(min = Dim.touch - 8.dp) /* 영어처럼 이름이 길면 그만큼 넓게 */.clip(RoundedCornerShape(Radius.small))
                     .background(if (on) pal.accentSoft else pal.bg)
                     .border(1.dp, if (on) pal.accent else pal.line, RoundedCornerShape(Radius.small))
                     .clickable(role = Role.Button) { set(pen.copy(family = f, under = f == "hl")) },
@@ -3739,13 +3757,13 @@ private fun PenSettings(ed: EditorState, i: Int, modifier: Modifier, maxH: Dp, w
         )
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             listOf(0f to S.get(R.string.ed_off_2), 0.25f to S.get(R.string.ed_light_2), 0.5f to S.get(R.string.ed_medium_2), 0.85f to S.get(R.string.ed_strong_2)).forEach { (v, lbl) ->
-                val sel = (pen.smoothing <= 0.02f && v == 0f) || (pen.smoothing > 0.02f && Math.abs(pen.smoothing - v) < 0.15f)
-                FilterChip(
-                    selected = sel,
-                    onClick = { set(pen.copy(smoothing = v)) },
-                    label = { Text(lbl, fontSize = Type.caption, maxLines = 1, softWrap = false) },
-                    modifier = Modifier.weight(1f),
-                )
+                val sel = v == when { // 위의 글자 표시와 같은 구간
+                    pen.smoothing <= 0.02f -> 0f
+                    pen.smoothing < 0.35f -> 0.25f
+                    pen.smoothing < 0.7f -> 0.5f
+                    else -> 0.85f
+                }
+                SelectChip(sel, { set(pen.copy(smoothing = v)) }, lbl, Modifier.weight(1f), small = true)
             }
         }
     }
@@ -3800,8 +3818,8 @@ private fun EraserSettings(ed: EditorState, modifier: Modifier, close: () -> Uni
             Button(onClick = close) { Text(S.get(R.string.ed_done)) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-            FilterChip(!ed.eraserPartial, { ed.eraserPartial = false }, label = { Text(S.get(R.string.ed_stroke_eraser)) })
-            FilterChip(ed.eraserPartial, { ed.eraserPartial = true }, label = { Text(S.get(R.string.ed_partial_eraser)) })
+            SelectChip(!ed.eraserPartial, { ed.eraserPartial = false }, S.get(R.string.ed_stroke_eraser))
+            SelectChip(ed.eraserPartial, { ed.eraserPartial = true }, S.get(R.string.ed_partial_eraser))
         }
         Column {
             Row { Text(S.get(R.string.ed_size), Modifier.weight(1f), fontSize = Type.body); Text("${ed.eraserR.roundToInt()}", fontSize = Type.body, color = pal.muted) }
@@ -4012,7 +4030,7 @@ private fun PagePanel(
             Text(S.get(R.string.ed_pages), Modifier.weight(1f), fontSize = Type.title, fontWeight = FontWeight.Bold)
             IconBtn(if (isGrid) Ico.PAGES else Ico.GRID, S.get(R.string.ed_page_view), { isGrid = !isGrid }, modifier = Modifier.size(36.dp), tint = if (isGrid) pal.accent else pal.muted, size = Dim.iconMedium, state = if (isGrid) S.get(R.string.ed_grid_2) else S.get(R.string.ed_list))
             Spacer(Modifier.width(4.dp))
-            FilterChip(marksOnly, { marksOnly = !marksOnly }, label = { Text(S.get(R.string.ed_bookmark)) })
+            SelectChip(marksOnly, { marksOnly = !marksOnly }, S.get(R.string.ed_bookmark))
         }
         val filtered = remember(ed.pages.toList(), marksOnly) {
             ed.pages.withIndex().filter { !marksOnly || it.value.mark }
@@ -4186,9 +4204,9 @@ private fun SettingsPanel(
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(S.get(R.string.ed_page_alignment_margin_position), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                FilterChip(ed.pageAlign == PageAlign.LEFT, { ed.setAlignment(PageAlign.LEFT) }, label = { Text(S.get(R.string.ed_left)) })
-                FilterChip(ed.pageAlign == PageAlign.CENTER, { ed.setAlignment(PageAlign.CENTER) }, label = { Text(S.get(R.string.ed_center)) })
-                FilterChip(ed.pageAlign == PageAlign.RIGHT, { ed.setAlignment(PageAlign.RIGHT) }, label = { Text(S.get(R.string.ed_right)) })
+                SelectChip(ed.pageAlign == PageAlign.LEFT, { ed.setAlignment(PageAlign.LEFT) }, S.get(R.string.ed_left))
+                SelectChip(ed.pageAlign == PageAlign.CENTER, { ed.setAlignment(PageAlign.CENTER) }, S.get(R.string.ed_center))
+                SelectChip(ed.pageAlign == PageAlign.RIGHT, { ed.setAlignment(PageAlign.RIGHT) }, S.get(R.string.ed_right))
             }
         }
 
@@ -4198,7 +4216,7 @@ private fun SettingsPanel(
                 Text(S.get(R.string.ed_page_background, ed.current + 1), fontSize = Type.body, fontWeight = FontWeight.SemiBold, color = pal.muted)
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     BACKGROUNDS.forEach { (id, label) ->
-                        FilterChip(cur.bg == id, { ed.setBg(listOf(cur), id) }, label = { Text(label) })
+                        SelectChip(cur.bg == id, { ed.setBg(listOf(cur), id) }, label)
                     }
                 }
                 Box {
@@ -4493,16 +4511,8 @@ private fun TemplatePickerDialog(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(
-                        selected = tab == 0,
-                        onClick = { tab = 0 },
-                        label = { Text(S.get(R.string.ed_my_templates, customTemplates.size)) }
-                    )
-                    FilterChip(
-                        selected = tab == 1,
-                        onClick = { tab = 1 },
-                        label = { Text(S.get(R.string.ed_built_in_layouts, builtinTemplates.size)) }
-                    )
+                    SelectChip(tab == 0, { tab = 0 }, S.get(R.string.ed_my_templates, customTemplates.size))
+                    SelectChip(tab == 1, { tab = 1 }, S.get(R.string.ed_built_in_layouts, builtinTemplates.size))
                 }
 
                 val list = if (tab == 0) customTemplates else builtinTemplates

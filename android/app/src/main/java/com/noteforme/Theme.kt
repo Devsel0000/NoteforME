@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -85,7 +86,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class Palette(
     val bg: Color, val surface: Color, val line: Color, val editorBg: Color, val bar: Color,
     val text: Color, val muted: Color, val accent: Color, val accentSoft: Color, val danger: Color, val dark: Boolean,
-    val dangerSoft: Color, val onAccent: Color,
+    val dangerSoft: Color, val onAccent: Color, val accentTrack: Color, // accentTrack: 슬라이더의 남은 구간
 ) {
     /** 비활성 아이콘/글자: muted를 흐리게 (pal.line은 대비 1.2~1.4:1이라 안 보임) */
     val disabled: Color get() = muted.copy(alpha = 0.38f)
@@ -94,12 +95,12 @@ data class Palette(
 private val LightPalette = Palette(
     bg = Color(0xFFF3F3F0), surface = Color(0xFFFFFFFF), line = Color(0xFFE2E2DD), editorBg = Color(0xFFE4E4DF), bar = Color(0xFFF7F7F4),
     text = Color(0xFF1C1C1E), muted = Color(0xFF6B6B70), accent = Color(0xFF3048C4), accentSoft = Color(0xFFEEF0FA), danger = Color(0xFFA1261B), dark = false,
-    dangerSoft = Color(0xFFFBEAE8), onAccent = Color(0xFFFFFFFF),
+    dangerSoft = Color(0xFFFBEAE8), onAccent = Color(0xFFFFFFFF), accentTrack = Color(0xFFD6DCF5),
 )
 private val DarkPalette = Palette(
     bg = Color(0xFF17181B), surface = Color(0xFF222429), line = Color(0xFF33363C), editorBg = Color(0xFF101113), bar = Color(0xFF1C1E22),
     text = Color(0xFFECECEE), muted = Color(0xFFA3A5AC), accent = Color(0xFF8C9EFF), accentSoft = Color(0xFF262C4A), danger = Color(0xFFFF8A80), dark = true,
-    dangerSoft = Color(0xFF3A2220), onAccent = Color(0xFF10163A),
+    dangerSoft = Color(0xFF3A2220), onAccent = Color(0xFF10163A), accentTrack = Color(0xFF39426E),
 )
 
 private val LocalPalette = staticCompositionLocalOf { LightPalette }
@@ -111,11 +112,15 @@ val pal: Palette
 fun NoteTheme(content: @Composable () -> Unit) {
     val dark = isSystemInDarkTheme()
     val p = if (dark) DarkPalette else LightPalette
-    val scheme = if (dark) {
-        darkColorScheme(primary = p.accent, onPrimary = Color(0xFF10163A), background = p.bg, surface = p.surface, surfaceContainerHigh = p.surface, onSurface = p.text, error = p.danger)
-    } else {
-        lightColorScheme(primary = p.accent, background = p.bg, surface = p.surface, surfaceContainerHigh = p.surface, onSurface = p.text, error = p.danger)
-    }
+    // 지정하지 않은 자리에는 Material 기본 보라색이 나오므로, 화면에 쓰이는 자리는 모두 팔레트 색으로 채움
+    val scheme = (if (dark) darkColorScheme() else lightColorScheme()).copy(
+        primary = p.accent, onPrimary = p.onAccent, primaryContainer = p.accentSoft, onPrimaryContainer = p.accent,
+        secondary = p.accent, onSecondary = p.onAccent, secondaryContainer = p.accentTrack, onSecondaryContainer = p.accent,
+        tertiary = p.accent, onTertiary = p.onAccent, tertiaryContainer = p.accentSoft, onTertiaryContainer = p.accent,
+        background = p.bg, onBackground = p.text, surface = p.surface, onSurface = p.text, surfaceVariant = p.bg, onSurfaceVariant = p.muted,
+        surfaceTint = p.accent, surfaceContainerLowest = p.surface, surfaceContainerLow = p.surface, surfaceContainer = p.surface,
+        surfaceContainerHigh = p.surface, surfaceContainerHighest = p.line, outline = p.muted, outlineVariant = p.line, error = p.danger,
+    )
     val base = Typography()
     val typography = base.copy(
         bodyLarge = base.bodyLarge.copy(fontSize = Type.bodyLarge),
@@ -273,6 +278,24 @@ fun IconBtn(
             LineIcon(icon, tint, size = size, weight = weight)
             if (on) Box(Modifier.align(Alignment.TopEnd).offset(3.dp, (-3).dp).size(7.dp).background(pal.accent, CircleShape).border(1.dp, pal.bar, CircleShape))
         }
+    }
+}
+
+/** 여러 개 중 고르는 칩. 고른 표시는 앱 어디서나 같게: 연한 남색 바탕 + 남색 테두리 + 남색 글자 */
+@Composable
+fun SelectChip(selected: Boolean, onClick: () -> Unit, label: String, modifier: Modifier = Modifier, small: Boolean = false) {
+    Box(
+        modifier.heightIn(min = 40.dp).clip(RoundedCornerShape(Radius.small))
+            .background(if (selected) pal.accentSoft else pal.bg)
+            .border(1.dp, if (selected) pal.accent else pal.line, RoundedCornerShape(Radius.small))
+            .selectable(selected, role = Role.RadioButton, onClick = onClick)
+            .padding(horizontal = if (small) 2.dp else 14.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            label, fontSize = if (small) Type.caption else Type.body, maxLines = 1, softWrap = false,
+            color = if (selected) pal.accent else pal.text, fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        )
     }
 }
 

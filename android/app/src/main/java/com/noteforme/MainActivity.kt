@@ -103,6 +103,8 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.lifecycleScope
@@ -690,8 +692,9 @@ private fun NoteCard(store: Store, n: NoteMeta, trashed: Boolean = false, onOpen
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text(n.title, fontSize = Type.bodyLarge, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val folderName = store.path(n.folderId).ifEmpty { S.get(R.string.lib_no_folder) }
-                Text(S.get(R.string.lib_note_meta, folderName, n.pages, if (trashed) S.get(R.string.lib_day_s_left, (TRASH_DAYS - (System.currentTimeMillis() - n.trashed) / 86_400_000L).coerceAtLeast(0)) else DateFormat.getDateInstance(DateFormat.SHORT).format(Date(n.updated))), fontSize = Type.caption, color = pal.muted, maxLines = 1)
+                val folderName = store.path(n.folderId) // 좁은 카드에서는 뒤쪽이 줄어드니 날짜를 먼저, 폴더는 있을 때만
+                val date = if (trashed) S.get(R.string.lib_day_s_left, (TRASH_DAYS - (System.currentTimeMillis() - n.trashed) / 86_400_000L).coerceAtLeast(0)) else DateFormat.getDateInstance(DateFormat.SHORT).format(Date(n.updated))
+                Text(S.get(R.string.lib_note_meta, n.pages, date) + if (folderName.isEmpty()) "" else " · $folderName", fontSize = Type.caption, color = pal.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             Box {
                 IconBtn(Ico.MORE, S.get(R.string.lib_note_menu), { menu = true }, Modifier.size(44.dp), tint = pal.muted, weight = 2.6f)
@@ -767,14 +770,14 @@ private fun PhoneLibrary(
             val subs = if (query.isNotEmpty() || inTrash) emptyList() else store.children(folder)
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 for (f in subs) Row(
-                    Modifier.heightIn(min = 36.dp).clip(RoundedCornerShape(Radius.large)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(Radius.large))
+                    Modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.large)).background(pal.surface).border(1.dp, pal.line, RoundedCornerShape(Radius.large))
                         .clickable(role = Role.Button) { setFolder(f.id) }.padding(horizontal = 14.dp),
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     LineIcon(Ico.FOLDER, pal.accent, size = Dim.iconSmall)
                     Text(f.name, fontSize = Type.body, maxLines = 1)
                 }
-                if (query.isEmpty() && !inTrash) DashedButton(if (folder == null) S.get(R.string.lib_folders) else S.get(R.string.lib_subfolders), Ico.FOLDER_PLUS, Modifier.heightIn(min = 36.dp)) { createIn(folder) }
+                if (query.isEmpty() && !inTrash) DashedButton(if (folder == null) S.get(R.string.lib_folders) else S.get(R.string.lib_subfolders), Ico.FOLDER_PLUS, Modifier, radius = Radius.large) { createIn(folder) }
             }
             val shown = if (inTrash) store.trashedNotes.filter { it.title.contains(query, ignoreCase = true) }.sortedByDescending { it.trashed }
             else store.live
@@ -856,14 +859,15 @@ private fun SearchField(value: String, onChange: (String) -> Unit, modifier: Mod
 }
 
 @Composable
-private fun DashedButton(label: String, icon: String, modifier: Modifier, onClick: () -> Unit) {
+private fun DashedButton(label: String, icon: String, modifier: Modifier, radius: Dp = Radius.medium, onClick: () -> Unit) {
     val c = pal.muted
     Row(
-        modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(Radius.medium))
+        modifier.heightIn(min = 44.dp).clip(RoundedCornerShape(radius))
             .drawBehind {
+                val w = 1.dp.toPx() // 선이 모서리에서 잘리지 않게 반 굵기만큼 안쪽에
                 drawRoundRect(
-                    c.copy(alpha = 0.5f), cornerRadius = CornerRadius(10.dp.toPx()),
-                    style = Stroke(1.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
+                    c.copy(alpha = 0.5f), Offset(w / 2, w / 2), Size(size.width - w, size.height - w), CornerRadius(radius.toPx() - w / 2),
+                    style = Stroke(w, pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx()))),
                 )
             }
             .clickable(onClick = onClick, role = Role.Button).padding(horizontal = 12.dp),

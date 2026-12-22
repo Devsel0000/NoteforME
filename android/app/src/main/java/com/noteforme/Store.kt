@@ -1057,19 +1057,23 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
 
     /** 앱 첫 실행 시 자동 생성되는 인터랙티브 시작 가이드북 */
     fun createWelcomeNote(): NoteMeta {
+        // 첫 줄의 글자 밑선이 바탕줄(72pt부터 24pt 간격)의 line번째 줄 4pt 위에 오게. 4 = 글상자 안쪽 여백, 0.844 = 나눔고딕의 글자 윗부분 비율
+        fun Page.write(line: Int, id: Int, size: Float = 14f, bold: Boolean = false) {
+            texts += TextBox(36f, 72f + 24f * line - 4f - 4f - 0.844f * size, 523f, S.get(id), size, bold = bold, lineHeight = 24f)
+        }
         val p1 = Page(595f, 842f, -1, "lined").apply {
-            texts += TextBox(40f, 60f, 515f, S.get(R.string.st_welcome_to_noteforme), 22f, bold = true)
-            texts += TextBox(40f, 105f, 515f, S.get(R.string.st_a_personal_note_app), 14f)
-            texts += TextBox(40f, 225f, 515f, S.get(R.string.st_try_the_pencil_and), 13f, italic = true)
+            write(1, R.string.st_welcome_to_noteforme, 22f, bold = true)
+            write(3, R.string.st_a_personal_note_app)
+            write(8, R.string.st_try_the_pencil_and)
         }
-        val p2 = Page(595f, 842f, -1, "grid").apply {
-            texts += TextBox(40f, 60f, 515f, S.get(R.string.st_core_gestures_at_your), 20f, bold = true)
-            texts += TextBox(40f, 105f, 515f, S.get(R.string.st_1_hold_at_the), 14f)
-            texts += TextBox(40f, 320f, 515f, S.get(R.string.st_draw_a_rectangle_or), 13f, italic = true)
+        val p2 = Page(595f, 842f, -1, "lined").apply {
+            write(1, R.string.st_core_gestures_at_your, 22f, bold = true)
+            write(3, R.string.st_1_hold_at_the)
+            write(13, R.string.st_draw_a_rectangle_or)
         }
-        val p3 = Page(595f, 842f, -1, "plain").apply {
-            texts += TextBox(40f, 60f, 515f, S.get(R.string.st_toolbar_docking_total_freedom), 20f, bold = true)
-            texts += TextBox(40f, 105f, 515f, S.get(R.string.st_drag_the_toolbar_s), 14f)
+        val p3 = Page(595f, 842f, -1, "lined").apply {
+            write(1, R.string.st_toolbar_docking_total_freedom, 22f, bold = true)
+            write(3, R.string.st_drag_the_toolbar_s)
         }
         val meta = create(S.get(R.string.st_getting_started_welcome), null, null, listOf(p1, p2, p3))
         runCatching { writeThumb(meta, p1) }

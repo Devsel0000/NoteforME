@@ -126,7 +126,7 @@ class MainActivity : ComponentActivity() {
             InkTextures.init(resources)
             AppFonts.init(resources)
         }
-        val store = Store(filesDir, resources)
+        val store = Store.get(this)
         setContent {
             NoteTheme {
                 var open by remember { mutableStateOf<NoteMeta?>(null) }
@@ -207,11 +207,16 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
     val snack = LocalSnacker.current
     val scope = rememberCoroutineScope()
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        scope.launch {
-            for (u in uris) try {
-                store.importDocument(ctx.contentResolver, u, displayName(ctx, u), folder)
-            } catch (e: Exception) {
-                snack.show(S.get(R.string.lib_can_t_open_the, e.message), error = true)
+        if (uris.isEmpty()) return@rememberLauncherForActivityResult
+        val into = folder
+        store.launchBusy(S.get(R.string.lib_importing)) {
+            uris.forEachIndexed { i, u ->
+                if (uris.size > 1) store.busy = S.get(R.string.lib_importing_n, i + 1, uris.size)
+                try {
+                    store.importDocument(ctx.contentResolver, u, displayName(ctx, u), into)
+                } catch (e: Exception) {
+                    snack.show(S.get(R.string.lib_can_t_open_the, e.message), error = true)
+                }
             }
         }
     }
@@ -219,23 +224,24 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
     var showBackupDialog by remember { mutableStateOf(false) }
     val exportBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip")) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
+        store.launchBusy(S.get(R.string.lib_backing_up)) {
             try {
-                ctx.contentResolver.openOutputStream(uri)!!.use { store.exportBackup(it) }
-                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_all_data_was_backed)) }
+                withContext(Dispatchers.IO) { ctx.contentResolver.openOutputStream(uri)!!.use { store.exportBackup(it) } }
+                snack.show(S.get(R.string.lib_all_data_was_backed))
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_backup_failed, e.message), error = true) }
+                snack.show(S.get(R.string.lib_backup_failed, e.message), error = true)
             }
         }
     }
     val importBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
-        scope.launch(Dispatchers.IO) {
+        store.launchBusy(S.get(R.string.lib_restoring)) {
             try {
-                val (added, updated) = ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) }
-                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_restored_note_s_added, added, updated)) }
+                val r = withContext(Dispatchers.IO) { ctx.contentResolver.openInputStream(uri)!!.use { store.importBackup(it) } }
+                val done = S.get(R.string.lib_restored_note_s_added, r.added, r.updated)
+                if (r.skipped > 0) snack.show(done + "\n" + S.get(R.string.lib_restore_skipped, r.skipped), error = true) else snack.show(done)
             } catch (e: Exception) {
-                withContext(Dispatchers.Main) { snack.show(S.get(R.string.lib_restore_failed, e.message), error = true) }
+                snack.show(S.get(R.string.lib_restore_failed, e.message), error = true)
             }
         }
     }
@@ -251,6 +257,16 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                 showBackupDialog = false
                 importBackupLauncher.launch(arrayOf("application/zip", "application/x-zip-compressed", "*/*"))
             }
+        )
+    }
+
+    store.busy?.let { AlertDialog(onDismissRequest = {}, confirmButton = {}, text = { Text(it, fontSize = Type.bodyLarge) }) } // 끝날 때까지 목록을 잠금
+    store.recovery?.let { r ->
+        AlertDialog(
+            onDismissRequest = {},
+            title = { Text(S.get(R.string.lib_list_recovered), fontWeight = FontWeight.Bold) },
+            text = { Text(S.get(if (r.fromCopy) R.string.lib_list_recovered_copy else R.string.lib_list_recovered_files, r.notes), fontSize = Type.body) },
+            confirmButton = { TextButton(onClick = { store.recovery = null }) { Text(S.get(R.string.lib_ok)) } },
         )
     }
 
@@ -492,6 +508,7 @@ private fun LibraryContent(store: Store, open: (NoteMeta) -> Unit) {
                     return@Box
                 }
 
+                @Suppress("UnusedContentLambdaTargetStateParameter") // 폴더 전환 연출만: 내용은 바깥 상태를 읽음
                 AnimatedContent(
                     targetState = folder,
                     transitionSpec = {

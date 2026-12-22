@@ -263,4 +263,18 @@
     <string name="ed_line_spacing">Line spacing</string>
     <string name="ed_line_default">Default</string>
     <string name="ed_line_ruled">Match ruled lines</string>
+    <string name="st_recovered_note">Recovered note</string>
+    <string name="lib_importing">Importing document…</string>
+    <string name="lib_importing_n">Importing documents… (%1$d/%2$d)</string>
+    <string name="lib_backing_up">Creating backup file…</string>
+    <string name="lib_restoring">Restoring backup…</string>
+    <string name="lib_restore_skipped">Skipped %1$d damaged note(s) in the backup</string>
+    <string name="lib_list_recovered">Your note list was recovered</string>
+    <string name="lib_list_recovered_copy">The note list file was damaged, so it was recovered from its copy. Please check that all %1$d notes are there.</string>
+    <string name="lib_list_recovered_files">The note list file was damaged, so the list was rebuilt from the remaining note files (%1$d). Your writing is intact, but note titles, folders and links to imported PDFs could not be recovered. If you have a backup file, please restore it.</string>
+    <string name="ed_note_wont_open">Can\'t open \'%1$s\'</string>
+    <string name="ed_note_wont_open_damaged">The note file is damaged or missing. Any remaining file was left untouched.\nIf you have a backup file, you can bring this note back with [Back up and restore] in the note list.</string>
+    <string name="ed_note_wont_open_memory">Not enough memory. Your note is safe.\nClose other apps and try again.</string>
+    <string name="ed_note_partly_damaged">Opened without %1$d damaged item(s). The original file was kept separately</string>
+    <string name="ed_back_to_notes">Back to notes</string>
 </resources>

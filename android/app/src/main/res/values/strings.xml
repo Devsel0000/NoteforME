@@ -263,4 +263,18 @@
     <string name="ed_line_spacing">줄 간격</string>
     <string name="ed_line_default">기본</string>
     <string name="ed_line_ruled">바탕줄 맞춤</string>
+    <string name="st_recovered_note">되살린 노트</string>
+    <string name="lib_importing">문서를 가져오는 중…</string>
+    <string name="lib_importing_n">문서를 가져오는 중… (%1$d/%2$d)</string>
+    <string name="lib_backing_up">백업 파일을 만드는 중…</string>
+    <string name="lib_restoring">백업을 복원하는 중…</string>
+    <string name="lib_restore_skipped">백업 안에서 손상된 노트 %1$d개는 건너뛰었습니다</string>
+    <string name="lib_list_recovered">노트 목록을 되살렸습니다</string>
+    <string name="lib_list_recovered_copy">노트 목록 파일이 손상되어 사본으로 되살렸습니다. 노트 %1$d개가 모두 있는지 확인해 주세요.</string>
+    <string name="lib_list_recovered_files">노트 목록 파일이 손상되어 남아 있는 노트 파일로 목록을 다시 만들었습니다(%1$d개). 필기는 그대로지만 노트 제목, 폴더, 가져온 PDF와의 연결은 되살리지 못했습니다. 백업 파일이 있다면 복원해 주세요.</string>
+    <string name="ed_note_wont_open">\'%1$s\' 노트를 열 수 없습니다</string>
+    <string name="ed_note_wont_open_damaged">노트 파일이 손상됐거나 없습니다. 남아 있는 파일은 건드리지 않았습니다.\n백업 파일이 있다면 노트 목록의 [데이터 백업 및 복원]에서 이 노트를 되살릴 수 있습니다.</string>
+    <string name="ed_note_wont_open_memory">메모리가 부족합니다. 노트는 그대로 있습니다.\n다른 앱을 닫고 다시 시도해 주세요.</string>
+    <string name="ed_note_partly_damaged">손상된 항목 %1$d개를 빼고 열었습니다. 원본 파일은 따로 남겨 두었습니다</string>
+    <string name="ed_back_to_notes">노트 목록으로</string>
 </resources>

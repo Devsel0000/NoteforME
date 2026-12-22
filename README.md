@@ -38,6 +38,7 @@ cd android
 gradlew.bat assembleDebug
 gradlew.bat installDebug          # 연결된 기기에 설치
 gradlew.bat testDebugUnitTest lintDebug
+gradlew.bat connectedItestAndroidTest   # 저장·복구 테스트. 기기나 에뮬레이터 필요. 이름이 다른 앱(com.noteforme.itest)으로 돌아 내 노트는 그대로
 ```
 
 APK는 `android/app/build/outputs/apk/debug/`에 생긴다.

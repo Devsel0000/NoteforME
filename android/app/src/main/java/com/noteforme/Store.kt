@@ -2,6 +2,7 @@ package com.noteforme
 
 import android.annotation.SuppressLint
 import android.content.ContentResolver
+import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.ExifInterface
@@ -12,6 +13,7 @@ import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.util.AtomicFile
+import android.util.JsonReader
 import android.util.JsonWriter
 import android.util.Log
 import androidx.compose.runtime.getValue
@@ -40,6 +42,7 @@ import androidx.ink.strokes.Stroke
 import androidx.ink.strokes.StrokeInput
 import java.io.BufferedWriter
 import java.io.File
+import java.io.FileNotFoundException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.OutputStreamWriter
@@ -708,16 +711,19 @@ class BackupMerge(val notes: List<NoteMeta>, val folders: List<Folder>, val from
 /**
  * 복원 합치기 규칙 (노트 id 기준).
  * 노트: 같은 id는 updated가 더 큰 쪽(trashed 값까지 통째로), 같으면 지금 것. 지금에만 있으면 그대로, 백업에만 있으면 추가.
+ * 단, 지금 파일이 깨진 노트(curUnreadable)는 날짜와 상관없이 백업 것 → 복원하면 되살아남.
  * 폴더: id 기준 합집합, 겹치면 지금 것. fromBackup = 백업 쪽이 이겨서 파일을 옮겨야 하는 노트 id
  */
-fun mergeBackup(curNotes: List<NoteMeta>, curFolders: List<Folder>, bakNotes: List<NoteMeta>, bakFolders: List<Folder>): BackupMerge {
+fun mergeBackup(
+    curNotes: List<NoteMeta>, curFolders: List<Folder>, bakNotes: List<NoteMeta>, bakFolders: List<Folder>, curUnreadable: Set<String> = emptySet(),
+): BackupMerge {
     val bakById = bakNotes.associateBy { it.id }
     val curIds = curNotes.mapTo(HashSet()) { it.id }
     val fromBackup = mutableSetOf<String>()
     var updated = 0
     val notes = curNotes.map { c ->
         val b = bakById[c.id]
-        if (b != null && b.updated > c.updated) { fromBackup += b.id; updated++; b } else c
+        if (b != null && (b.updated > c.updated || c.id in curUnreadable)) { fromBackup += b.id; updated++; b } else c
     }.toMutableList()
     val addedNotes = bakNotes.filter { it.id !in curIds }
     notes += addedNotes
@@ -729,6 +735,43 @@ fun mergeBackup(curNotes: List<NoteMeta>, curFolders: List<Folder>, bakNotes: Li
     for (i in notes.indices) notes[i].let { n -> if (n.folderId != null && n.folderId !in folderIds) notes[i] = n.copy(folderId = null) }
     return BackupMerge(notes, folders, fromBackup, addedNotes.size, updated)
 }
+
+/** 복원 결과. skipped = 백업 안에서 노트 파일이 빠졌거나 깨져 건너뛴 수 */
+class BackupResult(val added: Int, val updated: Int, val skipped: Int)
+
+/** 노트 불러오기 결과. 못 읽으면 빈 쪽을 주지 않고 Failed → 빈 노트로 열려 자동 저장이 원본을 덮어쓰는 일이 없게 */
+sealed interface NoteLoad {
+    /** lost = 읽지 못해 빠진 획·그림·글상자 수 (원본은 .broken.json으로 남겨 둠) */
+    class Ok(val pages: List<Page>, val lost: Int) : NoteLoad
+    class Failed(val error: Throwable) : NoteLoad
+}
+
+/** 목록 파일이 깨져 되살린 결과. fromCopy = 사본에서 되살림 (false면 노트 파일만으로 만들어 제목·폴더가 없음) */
+class IndexRecovery(val notes: Int, val fromCopy: Boolean)
+
+/** 노트 파일은 있는데 목록에 없는 노트를 최근 것부터 덧붙임. found = 노트 id → (쪽 수, 마지막 수정 시각) */
+fun addUnlistedNotes(known: List<NoteMeta>, found: Map<String, Pair<Int, Long>>, title: String): List<NoteMeta> {
+    val ids = known.mapTo(HashSet()) { it.id }
+    return known + found.filterKeys { it !in ids }.map { (id, f) -> NoteMeta(id, title, null, f.second, f.first, null) }.sortedByDescending { it.updated }
+}
+
+/** 노트 파일의 쪽 수. 끝까지 멀쩡한 JSON이 아니면 null. 흘려 읽으므로 큰 노트도 메모리를 거의 안 씀 */
+fun countNotePages(input: InputStream): Int? = runCatching {
+    JsonReader(input.bufferedReader()).use { r ->
+        var n: Int? = null
+        r.beginObject()
+        while (r.hasNext()) {
+            if (r.nextName() != "pages") { r.skipValue(); continue }
+            var c = 0
+            r.beginArray()
+            while (r.hasNext()) { r.skipValue(); c++ }
+            r.endArray()
+            n = c
+        }
+        r.endObject()
+        n
+    }
+}.getOrNull()
 
 /**
  * 어느 노트 파일에도 이름이 나오지 않는 사진 파일 목록. JSON으로 읽지 않고 파일 글자에서 이름을 찾음 → .broken.json의 사진도 남음.
@@ -748,6 +791,22 @@ fun findOrphanImages(imgDir: File, notesDir: File, now: Long): List<File> {
 }
 
 class Store(val dir: File, val resources: android.content.res.Resources? = null) {
+    companion object {
+        private var shared: Store? = null
+
+        /** 앱에 하나만(메인 스레드에서 호출). 화면이 다시 만들어질 때(글자 크기·언어 변경) 새로 만들면 저장 큐가 둘이 되어 옛 목록이 새 목록을 덮을 수 있음 */
+        fun get(ctx: Context): Store = shared ?: Store(ctx.filesDir, ctx.applicationContext.resources).also { shared = it }
+    }
+
+    // 복원·가져오기·백업: 화면이 바뀌거나 다시 만들어져도 끝까지 돌고, 도는 동안 목록 화면은 busy 문구를 띄우고 잠김
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    var busy by mutableStateOf<String?>(null)
+    fun launchBusy(label: String, block: suspend () -> Unit) {
+        if (busy != null) return
+        busy = label
+        mainScope.launch { try { block() } finally { busy = null } }
+    }
+
     val folders = mutableStateListOf<Folder>()
     val notes = mutableStateListOf<NoteMeta>()
     val pens = mutableStateListOf<Pen>()
@@ -814,12 +873,15 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         }
     }
     private val index = AtomicFile(File(dir, "index.json"))
+    private val indexCopy = AtomicFile(File(dir, "index.copy.json")) // 같은 내용 한 벌 더. index.json을 못 읽을 때 씀
+    var recovery by mutableStateOf<IndexRecovery?>(null) // 목록을 되살렸으면 목록 화면이 한 번 알리고 null로
     private fun noteFile(id: String) = AtomicFile(File(notesDir, "$id.json"))
     private var pencilSeeded = false // v0.2 사용자에게 연필 펜을 한 번 넣었는지. index.json에 같이 저장 → 지운 연필이 되살아나지 않음
 
     init {
         Pics.dir = imgDir
-        val idx = readIndex()
+        val listed = readIndex(index)
+        val idx = listed ?: recoverIndex()
         idx?.let { folders += it.folders; notes += it.notes; pens += it.pens; pencilSeeded = it.pencilSeeded }
         if (pens.isEmpty()) {
             pens += DEFAULT_PENS
@@ -830,6 +892,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             pencilSeeded = true
             if (idx != null) saveIndex() // 새 설치는 아래 시작 가이드 노트를 만들 때 저장됨
         }
+        if (idx != null && (listed == null || !indexCopy.baseFile.exists())) saveIndex() // 되살린 목록을 바로 기록. 사본이 없던 이전 버전은 사본 만들기
         val now = System.currentTimeMillis()
         val expired = notes.filter { it.trashed > 0 && now - it.trashed > TRASH_DAYS * DAY } // 30일 지난 휴지통
         if (expired.isNotEmpty()) {
@@ -837,7 +900,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             saveIndex()
             ioSaveScope.launch { runCatching { cleanupOrphanImages() } }
         }
-        if (notes.isEmpty() && !index.baseFile.exists()) {
+        if (idx == null && !index.baseFile.exists()) {
             createWelcomeNote()
         }
         loadTemplates()
@@ -865,13 +928,29 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
 
     private class IndexData(val folders: List<Folder>, val notes: List<NoteMeta>, val pens: List<Pen>, val pencilSeeded: Boolean)
 
-    /** index.json → 폴더, 노트, 펜. 없거나 깨졌으면 null. 깨진 파일은 index.broken.json으로 남겨 둠 (다음 저장이 덮어쓰므로) */
-    private fun readIndex(): IndexData? {
-        if (!index.baseFile.exists()) return null
-        return runCatching { parseIndex(JSONObject(index.readFully().decodeToString())) }.onFailure { e ->
-            Log.e("NoteforME", "index.json 읽기 실패", e)
-            runCatching { index.baseFile.copyTo(File(dir, "index.broken.json"), overwrite = true) }
-        }.getOrNull()
+    /** 목록 파일 → 폴더, 노트, 펜. 없거나 깨졌으면 null. 깨진 파일은 index.broken.json으로 남겨 둠 (다음 저장이 덮어쓰므로) */
+    private fun readIndex(f: AtomicFile): IndexData? = try {
+        parseIndex(JSONObject(f.readFully().decodeToString()))
+    } catch (e: FileNotFoundException) {
+        null
+    } catch (e: Exception) {
+        Log.e("NoteforME", "${f.baseFile.name} 읽기 실패", e)
+        if (f === index) runCatching { f.baseFile.copyTo(File(dir, "index.broken.json"), overwrite = true) }
+        null
+    }
+
+    /** index.json을 못 읽을 때: 사본의 목록 + 사본에도 없는 노트 파일. 되살릴 것이 없으면(새 설치) null */
+    private fun recoverIndex(): IndexData? {
+        val copy = readIndex(indexCopy)
+        val files = notesDir.listFiles()?.filter { it.name.endsWith(".json") && !it.name.endsWith(".broken.json") }.orEmpty()
+        if (copy == null && files.isEmpty()) return null
+        val known = copy?.notes.orEmpty()
+        val ids = known.mapTo(HashSet()) { it.id }
+        val found = files.filter { it.nameWithoutExtension !in ids }
+            .associate { it.nameWithoutExtension to ((countNotePages(it.inputStream()) ?: 1) to it.lastModified()) }
+        val all = addUnlistedNotes(known, found, S.get(R.string.st_recovered_note))
+        recovery = IndexRecovery(all.size, copy != null)
+        return IndexData(copy?.folders.orEmpty(), all, copy?.pens.orEmpty(), copy?.pencilSeeded == true)
     }
 
     private fun parseIndex(o: JSONObject) = IndexData(
@@ -899,10 +978,16 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
     }
 
     private fun writeIndexSnapshot(foldersSnap: List<Folder>, notesSnap: List<NoteMeta>, pensSnap: List<Pen>) = synchronized(indexLock) {
-        val f = index
+        writeIndexTo(index, foldersSnap, notesSnap, pensSnap)
+        runCatching { writeIndexTo(indexCopy, foldersSnap, notesSnap, pensSnap) } // 사본은 못 써도 저장은 된 것
+            .onFailure { Log.w("NoteforME", "목록 사본 저장 실패", it) }
+        Unit
+    }
+
+    private fun writeIndexTo(f: AtomicFile, foldersSnap: List<Folder>, notesSnap: List<NoteMeta>, pensSnap: List<Pen>) {
         val s = f.startWrite()
         try {
-            JsonWriter(BufferedWriter(OutputStreamWriter(s, Charsets.UTF_8))).use { w ->
+            JsonWriter(BufferedWriter(OutputStreamWriter(s, Charsets.UTF_8))).let { w -> // use로 닫으면 finishWrite의 fsync가 실패함 → flush만
                 w.beginObject()
                 w.name("folders").beginArray()
                 for (fd in foldersSnap) {
@@ -940,6 +1025,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 w.endArray()
                 w.name("pencilSeeded").value(pencilSeeded) // init에서 한 번 정해진 뒤로 바뀌지 않음
                 w.endObject()
+                w.flush()
             }
             f.finishWrite(s)
         } catch (e: Exception) {
@@ -1050,9 +1136,9 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
 
     /**
      * ZIP 백업을 지금 데이터와 합침 (규칙은 mergeBackup). 임시 폴더에 다 푼 뒤 index.json이 멀쩡할 때만 진행 → 잘린 파일, 다른 ZIP이면 기존 데이터 그대로.
-     * 저장 큐에서 실행: 대기 중이던 저장이 복원본을 덮어쓰지 않게. 반환: (추가한 노트 수, 갱신한 노트 수)
+     * 저장 큐에서 실행: 대기 중이던 저장이 복원본을 덮어쓰지 않게. 도중에 목록이 바뀌면 그 변경을 잃으므로 launchBusy 안에서만 부를 것
      */
-    suspend fun importBackup(inStream: InputStream): Pair<Int, Int> {
+    suspend fun importBackup(inStream: InputStream): BackupResult {
         val (curFolders, curNotes, curPens) = withContext(Dispatchers.Main) { Triple(folders.toList(), notes.toList(), pens.toList()) }
         val result = withContext(ioSaveDispatcher) {
             val stage = File(dir, "restore_tmp").apply { deleteRecursively(); mkdirs() }
@@ -1071,9 +1157,12 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 val idx = File(stage, "index.json")
                 val bak = runCatching { parseIndex(JSONObject(idx.readText())) }.getOrNull()
                     ?: throw IllegalArgumentException(S.get(R.string.st_this_is_not_a))
-                // 노트 파일이 빠진 백업 항목은 버림: 목록에만 있고 열리지 않는 노트가 생기지 않게
-                val bakNotes = bak.notes.filter { File(stage, "notes/${it.id}.json").isFile }
-                val m = mergeBackup(curNotes, curFolders, bakNotes, bak.folders)
+                // 노트 파일이 빠졌거나 깨진 백업 항목은 버림: 열리지 않는 노트가 생기거나, 멀쩡한 지금 노트를 덮지 않게
+                val bakNotes = bak.notes.filter { n -> File(stage, "notes/${n.id}.json").let { it.isFile && countNotePages(it.inputStream()) != null } }
+                val bakIds = bakNotes.mapTo(HashSet()) { it.id }
+                val unreadable = curNotes.map { it.id }.filterTo(HashSet()) { it in bakIds && !isReadable(it) }
+                unreadable.forEach(::keepBroken)
+                val m = mergeBackup(curNotes, curFolders, bakNotes, bak.folders, unreadable)
                 fun place(rel: String, overwrite: Boolean) {
                     val f = File(stage, rel)
                     val target = File(dir, rel)
@@ -1093,7 +1182,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 }
                 val mergedPens = curPens.ifEmpty { bak.pens }
                 writeIndexSnapshot(m.folders, m.notes, mergedPens) // 목록은 마지막에: 중간에 실패해도 이전 목록이 가리키는 파일은 그대로
-                m
+                BackupResult(m.added, m.updated, bak.notes.size - bakNotes.size)
             } finally {
                 stage.deleteRecursively()
             }
@@ -1105,11 +1194,16 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
             thumbTick++
             templateTick++
         }
-        return result.added to result.updated
+        return result
     }
 
+    /** 못 읽은 노트 원본을 따로 남겨 둠. 다음 저장이나 백업 복원이 원본 자리를 덮어쓰므로 */
+    private fun keepBroken(id: String) = runCatching { noteFile(id).baseFile.copyTo(File(notesDir, "$id.broken.json"), overwrite = true) }
+
+    private fun isReadable(id: String) = runCatching { countNotePages(noteFile(id).openRead()) }.getOrNull() != null
+
     private fun reloadIndex() {
-        val d = readIndex() ?: return
+        val d = readIndex(index) ?: return
         folders.clear(); folders += d.folders
         notes.clear(); notes += d.notes
         if (d.pens.isNotEmpty()) { pens.clear(); pens += d.pens }
@@ -1187,11 +1281,11 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         while (max(bounds.outWidth, bounds.outHeight) / sample > 3200) sample *= 2
         var bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample })
             ?: error("이미지를 디코딩할 수 없음")
-        val rot = java.io.ByteArrayInputStream(bytes).use {
-            when (ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1)) { 6 -> 90f; 3 -> 180f; 8 -> 270f; else -> 0f }
-        }
+        val orient = java.io.ByteArrayInputStream(bytes).use { ExifInterface(it).getAttributeInt(ExifInterface.TAG_ORIENTATION, 1) }
+        val rot = when (orient) { 6, 7 -> 90f; 3, 4 -> 180f; 8, 5 -> 270f; else -> 0f }
+        val flipX = orient == 2 || orient == 4 || orient == 5 || orient == 7 // 좌우 반전 방향(EXIF 2·4·5·7): 반전 먼저, 회전은 그 뒤 (4는 180° 회전 + 좌우 반전 = 상하 반전)
         val k = min(1f, 1600f / max(bmp.width, bmp.height))
-        val m = Matrix().apply { postRotate(rot); postScale(k, k) }
+        val m = Matrix().apply { if (flipX) postScale(-1f, 1f); postRotate(rot); postScale(k, k) }
         if (!m.isIdentity) bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, m, true)
         val png = bmp.hasAlpha()
         val name = uid() + if (png) ".png" else ".jpg"
@@ -1294,39 +1388,38 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         )
     }
 
-    /** 노트 파일의 쪽 하나 → Page. 획 하나가 깨져도 나머지는 읽고, 깨진 획마다 onInkFail */
-    private fun parsePage(p: JSONObject, onInkFail: (Exception) -> Unit): Page =
+    /** 노트 파일의 쪽 하나 → Page. 획·그림·글상자 하나가 깨져도 나머지는 읽고, 깨진 것마다 onFail */
+    private fun parsePage(p: JSONObject, onFail: (Exception) -> Unit): Page =
         Page(p.getDouble("w").toFloat(), p.getDouble("h").toFloat(), p.getInt("pdfPage"), p.optString("bg", "plain")).apply {
             grow = p.optBoolean("grow"); mark = p.optBoolean("mark")
-            p.getJSONArray("inks").objs().forEach {
-                try { inks += inkFromJson(it) } catch (e: Exception) { onInkFail(e) }
+            fun each(key: String, add: (JSONObject) -> Unit) = p.optJSONArray(key)?.objs()?.forEach {
+                try { add(it) } catch (e: Exception) { onFail(e) }
             }
-            p.optJSONArray("images")?.objs()?.forEach { images += parseImage(it) }
-            p.getJSONArray("texts").objs().forEach { texts += parseTextBox(it) }
-            p.optJSONArray("tapes")?.objs()?.forEach { tapes += parseTape(it) }
+            each("inks") { inks += inkFromJson(it) }
+            each("images") { images += parseImage(it) }
+            each("texts") { texts += parseTextBox(it) }
+            each("tapes") { tapes += parseTape(it) }
         }
 
-    fun loadNote(meta: NoteMeta): List<Page> = runCatching {
-        var inkFailed = false
+    fun loadNote(meta: NoteMeta): NoteLoad {
         val f = noteFile(meta.id)
-        if (!f.baseFile.exists()) error("Note file does not exist")
-        JSONObject(f.readFully().decodeToString()).getJSONArray("pages").objs().map { p ->
-            // 획 하나가 깨져도 노트 전체는 열리게. 깨진 획은 파일에 남아 있지만 다음 저장 때 빠짐
-            parsePage(p) { e -> inkFailed = true; Log.w("NoteforME", "획 불러오기 실패", e) }
-        }.also { // 획이 빠진 채 열리면 다음 저장이 원본을 덮어씀 → 원본을 따로 남겨 둠
-            if (inkFailed) runCatching { f.baseFile.copyTo(File(notesDir, "${meta.id}.broken.json"), overwrite = true) }
-        }.takeIf { it.isNotEmpty() } ?: listOf(Page(595f, 842f, -1, "lined"))
-    }.getOrElse { e ->
-        Log.e("NoteforME", "노트 파일 로드 실패(${meta.id}): ${e.message}", e)
-        // 빈 페이지로 열린 뒤 필기하면 자동 저장이 원본을 덮어씀 → 깨진 파일을 따로 남겨 둠
-        runCatching { noteFile(meta.id).baseFile.copyTo(File(notesDir, "${meta.id}.broken.json"), overwrite = true) }
-        listOf(Page(595f, 842f, -1, "lined"))
+        return try {
+            var lost = 0
+            val pages = JSONObject(f.readFully().decodeToString()).getJSONArray("pages").objs().map { p ->
+                parsePage(p) { e -> lost++; Log.w("NoteforME", "노트 일부 불러오기 실패", e) }
+            }
+            if (lost > 0) keepBroken(meta.id)
+            NoteLoad.Ok(pages.ifEmpty { listOf(Page(595f, 842f, -1, "lined")) }, lost)
+        } catch (e: Throwable) { // 메모리 부족까지
+            Log.e("NoteforME", "노트 파일 로드 실패(${meta.id}): ${e.message}", e)
+            if (e !is OutOfMemoryError) keepBroken(meta.id)
+            NoteLoad.Failed(e)
+        }
     }
 
     /** 썸네일 복구 전용: 노트 전체 대신 첫 번째 페이지만 Page로 만듦 (JSON 파싱 자체는 파일 전체) */
     fun loadFirstPage(meta: NoteMeta): Page = runCatching {
         val f = noteFile(meta.id)
-        if (!f.baseFile.exists()) error("Note file does not exist")
         parsePage(JSONObject(f.readFully().decodeToString()).getJSONArray("pages").getJSONObject(0)) {}
     }.getOrElse { Page(595f, 842f, -1, "lined") }
 
@@ -1340,7 +1433,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
         val f = noteFile(meta.id)
         val s = f.startWrite()
         try {
-            JsonWriter(BufferedWriter(OutputStreamWriter(s, Charsets.UTF_8))).use { w ->
+            JsonWriter(BufferedWriter(OutputStreamWriter(s, Charsets.UTF_8))).let { w -> // use로 닫으면 finishWrite의 fsync가 실패함 → flush만
                 val si = StrokeInput()
                 w.beginObject()
                 w.name("pages").beginArray()
@@ -1426,6 +1519,7 @@ class Store(val dir: File, val resources: android.content.res.Resources? = null)
                 }
                 w.endArray()
                 w.endObject()
+                w.flush()
             }
             f.finishWrite(s)
         } catch (e: Exception) {

@@ -76,6 +76,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -1682,23 +1683,54 @@ fun EditorScreen(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val snacker = remember { Snacker(host, scope) }
     Box(Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalSnacker provides snacker) { EditorScreenContent(store, meta0, onBack) }
+        CompositionLocalProvider(LocalSnacker provides snacker) {
+            val ctx = LocalContext.current
+            var attempt by remember { mutableIntStateOf(0) }
+            val load = remember(attempt) {
+                InkTextures.get(ctx.resources)
+                store.loadNote(meta0)
+            }
+            when (load) {
+                is NoteLoad.Ok -> EditorScreenContent(store, meta0, load, onBack)
+                is NoteLoad.Failed -> NoteLoadFailed(meta0, load.error, { attempt++ }, onBack)
+            }
+        }
         AppSnackHost(host, Modifier.align(Alignment.BottomCenter).padding(bottom = 72.dp))
+    }
+}
+
+/** 노트를 못 읽었을 때. 빈 노트를 열지 않으므로 원본 파일은 그대로 남음 */
+@Composable
+private fun NoteLoadFailed(meta: NoteMeta, error: Throwable, retry: () -> Unit, onBack: () -> Unit) {
+    BackHandler { onBack() }
+    Column(
+        Modifier.fillMaxSize().background(pal.bg).padding(32.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp, Alignment.CenterVertically), horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        LineIcon(Ico.WARN, pal.danger, size = 40.dp)
+        Text(S.get(R.string.ed_note_wont_open, meta.title), fontSize = Type.title, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(
+            S.get(if (error is OutOfMemoryError) R.string.ed_note_wont_open_memory else R.string.ed_note_wont_open_damaged),
+            Modifier.widthIn(max = 480.dp), fontSize = Type.body, color = pal.muted, textAlign = TextAlign.Center,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            OutlinedButton(onClick = retry) { Text(S.get(R.string.ed_try_again)) }
+            Button(onClick = onBack) { Text(S.get(R.string.ed_back_to_notes)) }
+        }
     }
 }
 
 @SuppressLint("ClickableViewAccessibility")
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Unit) {
+private fun EditorScreenContent(store: Store, meta0: NoteMeta, load: NoteLoad.Ok, onBack: () -> Unit) {
     var meta by remember { mutableStateOf(meta0) }
     val ctx = LocalContext.current
     val snack = LocalSnacker.current
     val activity = ctx as MainActivity
     val prefs = remember { activity.getPreferences(Context.MODE_PRIVATE) }
     val ed = remember {
-        InkTextures.get(ctx.resources)
-        EditorState(store.loadNote(meta0).toMutableStateList(), store.pens).apply {
+        EditorState(load.pages.toMutableStateList(), store.pens).apply {
             // 노트마다 마지막에 본 쪽, 두 쪽 보기, 읽기 모드를 기억. 지우개 설정은 공통
             startPage = prefs.getInt("page_${meta0.id}", 0)
             spread = prefs.getBoolean("spread_${meta0.id}", false)
@@ -1792,6 +1824,7 @@ private fun EditorScreenContent(store: Store, meta0: NoteMeta, onBack: () -> Uni
             if (st == SaveStatus.Failed) snack.show(S.get(R.string.ed_couldn_t_save_please), error = true, actionLabel = S.get(R.string.ed_try_again)) { store.retrySave() }
         }
     }
+    LaunchedEffect(Unit) { if (load.lost > 0) snack.show(S.get(R.string.ed_note_partly_damaged, load.lost), error = true) }
     DisposableEffect(Unit) {
         activity.onStopSave = { saveNowAsync(); savePrefs() } // 백그라운드로 갈 때 비동기 저장 (UI 블로킹 없음)
         onDispose { // 뒤로 가기(버튼이든 제스처든)로 닫힐 때
@@ -2546,7 +2579,7 @@ private fun DraggableToolPaletteOverlay(
 private fun PageProgressLabel(ed: EditorState, store: Store) {
     val st = store.saveStatus
     val failed = st == SaveStatus.Failed
-    val savedTime = java.text.SimpleDateFormat("HH:mm", java.util.Locale.getDefault()).format(java.util.Date(store.lastSavedAt))
+    val savedTime = java.text.SimpleDateFormat("HH:mm", LocalConfiguration.current.locales[0]).format(java.util.Date(store.lastSavedAt))
     val status = when {
         failed -> S.get(R.string.ed_save_failed_tap_to)
         st == SaveStatus.Saving -> S.get(R.string.ed_saving)
